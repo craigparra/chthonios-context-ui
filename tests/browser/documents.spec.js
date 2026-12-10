@@ -101,6 +101,7 @@ test('inspector follows relationship pages, retained revisions, and graph histor
       revisions:async () => endPage([envelope(claim,{marker:'Historical assertion'},{'iac.chthonios.org/revision':'old-8'})]),
       children:async () => endPage([envelope(document,{})]),
       catalog:async () => { window.catalogReads++; return endPage([]) },
+      kind:async () => endPage([envelope(end('g-subtopic'),{dcterms:{title:'Topic one',isPartOf:graph}})]),
       activity:async () => endPage([envelope(end('evt','Event',core),{
         reason:'ReviewCompleted',time:100000,note:'Two claims reviewed.',context:{session:'s3',execution:{model:'Local fixture'}}})]),
       transcript:async () => document,
@@ -139,6 +140,8 @@ test('inspector follows relationship pages, retained revisions, and graph histor
   await page.evaluate(() => window.finishSlowRead())
   await expect(page.getByRole('heading',{name:'project'})).toBeVisible()
   await expect(page.getByText('Previous profile data')).toHaveCount(0)
+  await page.getByRole('button',{name:'Topic one'}).click()
+  expect(await page.evaluate(() => window.selectedGraph.name)).toBe('g-subtopic')
 })
 
 test('scheme overview combines declared top concepts and reverse membership across namespaces', async ({page}) => {
@@ -152,6 +155,12 @@ test('scheme overview combines declared top concepts and reverse membership acro
     const reader = {
       detail:async () => ({apiVersion:scheme.apiVersion,kind:scheme.kind,metadata:{name:scheme.name,namespace:scheme.namespace},
         spec:{skos:{hasTopConcept:concept('Root')},dcterms:{title:'Subject index'}}}),
+      kind:async (namespace,version,kind,{offset}) => {
+        if (version !== 'skos.chthonios.org/v1' || kind !== 'Concept') throw Error('Unexpected kind scan')
+        if (namespace) return {items:[],next:null}
+        if (!offset) return {items:[],next:25}
+        return {items:[{apiVersion:version,kind,metadata:{name:'Climate',namespace:'terms'},spec:{skos:{prefLabel:'Climate',inScheme:scheme}}}],next:null}
+      },
       relations:async (_,side,{predicate}) => {
         if (predicate.apiVersion !== 'owl.chthonios.org/v1' || predicate.kind !== 'ObjectProperty') throw Error('Unexpected SKOS predicate')
         if (predicate.name === 'inScheme' && side === 'object') return {items:[{spec:{subject:concept('Ecology')}}],next:null}
@@ -166,4 +175,7 @@ test('scheme overview combines declared top concepts and reverse membership acro
   await expect(page.getByRole('heading',{name:'Concepts in this scheme'})).toBeVisible()
   await page.getByRole('button',{name:'terms:Ecology'}).click()
   expect(await page.evaluate(()=>window.selectedRef.namespace)).toBe('terms')
+  await page.getByRole('button',{name:'Load more Concepts in this scheme'}).click()
+  await page.getByRole('button',{name:'terms:Climate'}).click()
+  expect(await page.evaluate(()=>window.selectedRef.name)).toBe('Climate')
 })

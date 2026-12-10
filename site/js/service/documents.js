@@ -61,7 +61,7 @@ export function documentFormat(contentType, name) {
   if (mime === 'text/html') return 'html'
   if (mime === 'application/json' || mime.endsWith('+json')) return 'json'
   if (!mime || ['text/plain', 'application/octet-stream'].includes(mime)) {
-    if (/\.md(own|arkdown)?$/i.test(name)) return 'markdown'
+    if (/\.(md|mdown|markdown)$/i.test(name)) return 'markdown'
     if (/\.html?$/i.test(name)) return 'html'
     if (/\.json$/i.test(name)) return 'json'
     if (/\.(txt|log|csv|ttl|ya?ml)$/i.test(name)) return 'text'

@@ -117,7 +117,7 @@ export default {
             <template v-else>
               <SourceURI v-if="manifest?.spec?.bibo?.uri" :value="manifest.spec.bibo.uri" :reader="reader" :resource="resource" @open="$emit('open',$event)" />
               <div v-if="graph" class="ins-actions"><button @click="$emit('graph',resource)">Explore graph Statements</button></div>
-              <VocabularyOverview v-if="vocabulary" :reader="reader" :resource="manifest" @open="$emit('open',$event)" />
+              <VocabularyOverview v-if="vocabulary" :reader="reader" :resource="manifest" @open="$emit('open',$event)" @graph="$emit('graph',$event)" />
               <details v-if="vocabulary"><summary>All resource fields</summary><ResourceValue :value="manifest.spec" @open="$emit('open',$event)" /></details>
               <section v-else-if="manifest && Object.keys(manifest.spec || {}).length"><h3>Resource fields</h3>
                 <ResourceValue :value="manifest.spec" @open="$emit('open',$event)" /></section>

@@ -154,4 +154,3 @@ export const SourceURI = {
   template: `<button v-if="target?.doc" class="ins-link" @click="$emit('open',target.doc)">Read source document · {{ target.doc.name }}</button>
     <a v-else-if="target?.external" class="ins-link" :href="target.external" target="_blank" rel="noopener noreferrer">Open source URI ↗</a>`
 }
-
