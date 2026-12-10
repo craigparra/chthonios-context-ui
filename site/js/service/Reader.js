@@ -5,6 +5,7 @@ const PROV = 'prov.chthonios.org/v1';
 const BIBO = 'bibo.chthonios.org/v1';
 const PARENT = 'iac.chthonios.org/parent-resource';
 const PAGE_SIZE = 40;
+const HAS_PART = 'rdf.chthonios.org/v1/dcterms/Property/hasPart';
 const SEARCH_FIELDS = new Set(['name', 'subject', 'predicate', 'object', 'context']);
 
 function segment(value) {
@@ -84,6 +85,7 @@ function isDocument(ref) {
 export class Reader {
   constructor(client) {
     this.client = client;
+    this.baselineCursors = new WeakMap();
   }
 
   get base() { return this.client.base; }
@@ -114,15 +116,44 @@ export class Reader {
         return this.kind(namespace, CONTEXT, 'Statement', options);
       case 'documents':
         return this.documents(namespace, options);
-      case 'resources': {
-        const page = await this.list('/namespaces/' + segment(namespace) + '/-/resources', {}, options, true);
-        if (!options.query?.trim()) return page;
-        const query = options.query.trim().toLowerCase();
-        return {...page, items: page.items.filter(item => item.metadata?.name?.toLowerCase().includes(query)), count: null};
-      }
+      case 'resources':
+        return this.namespaceResources(namespace, options);
       default:
         throw new Error('Unknown namespace collection.');
     }
+  }
+
+  async namespaceResources(namespace, options = {}) {
+    const path = '/namespaces/' + segment(namespace) + '/-/resources';
+    const query = options.query?.trim().toLowerCase();
+    if (!query) return this.list(path, {}, options, true);
+    const {offset, limit} = paging(options);
+    const items = [];
+    let next = offset;
+    let batch = Math.max(limit, PAGE_SIZE);
+    do {
+      options.signal?.throwIfAborted();
+      const params = {offset: next, limit: batch};
+      const data = await this.client.get(path, params, options.signal);
+      const page = resourcePage(data, params, true);
+      const matches = page.items.filter(item => item.metadata?.name?.toLowerCase().includes(query));
+      const remaining = limit - items.length;
+      if (matches.length > remaining) {
+        if (data.metadata?.size != null && data.metadata.size !== page.items.length) {
+          // List transforms dropped some input rows. A smaller read gives an exact source cursor.
+          if (batch === remaining) throw new Error('IAC returned more resources than the requested page size.');
+          batch = remaining;
+          continue;
+        }
+        next += page.items.indexOf(matches[remaining - 1]) + 1;
+        items.push(...matches.slice(0, remaining));
+        break;
+      }
+      items.push(...matches);
+      next = page.next;
+      batch = Math.max(limit, PAGE_SIZE);
+    } while (next !== null && items.length < limit);
+    return {items, next, count: !offset && next === null ? items.length : null, sourceOffset: offset};
   }
 
   async documents(namespace, options = {}) {
@@ -281,57 +312,105 @@ export class Reader {
     return {...page, items};
   }
 
+  async verifyBaseline(record, graphKey, signal) {
+    try {
+      const response = await this.document(record.ref, signal);
+      const bytes = await response.arrayBuffer();
+      signal?.throwIfAborted();
+      if (await digest(bytes) !== record.digest) throw new Error('Baseline digest does not match its filename.');
+      const manifest = JSON.parse(new TextDecoder().decode(bytes));
+      if (manifest.format !== 'corpus-baseline-v1' || refKey(manifest.graph) !== graphKey) {
+        throw new Error('Baseline format or graph does not match the acceptance link.');
+      }
+      if (manifest.previous !== null && !/^[\da-f]{64}$/.test(manifest.previous ?? '')) {
+        throw new Error('Invalid baseline predecessor.');
+      }
+      return {...record, previous: manifest.previous, verified: true};
+    } catch (error) {
+      if (signal?.aborted || error.name === 'AbortError') throw error;
+      return {...record, verified: false, error: error.message};
+    }
+  }
+
   async baselines(graph, options = {}) {
-    const request = {limit: 40, signal: options.signal};
+    const {offset, limit} = paging(options);
     const graphKey = refKey(graph);
+    const base = this.base;
+    const authScope = this.client.auth?.controller?.signal;
+    const signals = [authScope, options.signal].filter(Boolean);
+    const signal = signals.length ? AbortSignal.any(signals) : undefined;
+    const previous = offset ? options.previous : null;
+    const cursor = previous && this.baselineCursors.get(previous);
+    // The inspector owns the previous page. Dropping the view releases its progress and records.
+    if (offset && (!cursor || previous.next !== offset || cursor.graphKey !== graphKey ||
+        cursor.base !== base || cursor.authScope !== authScope)) {
+      throw new Error('Baseline history changed. Reopen this graph to read its current records.');
+    }
+    const progress = cursor ? {...cursor} : {graphKey, base, authScope, links: 0, children: 0, linksUnavailable: false};
+    const records = new Map((previous?.items ?? []).map(record => [refKey(record.ref), record]));
+    const warnings = [...(previous?.warnings ?? [])];
+    const request = {limit: Math.max(1, Math.floor(limit / 2)), signal};
+    async function readSource(source, title, read) {
+      if (progress[source] === null) return [];
+      try {
+        const page = await read({...request, offset: progress[source]});
+        progress[source] = page.next;
+        return page.items;
+      } catch (error) {
+        if (signal?.aborted || error.name === 'AbortError') throw error;
+        progress[source] = null;
+        if (source === 'links') progress.linksUnavailable = true;
+        warnings.push(title + ' could not be read. ' + error.message);
+        return [];
+      }
+    }
+    signal?.throwIfAborted();
     const [links, documents] = await Promise.all([
-      allPages(offset => this.graphStatements(graph, {...request, offset,
+      readSource('links', 'Graph document links', opts => this.graphStatements(graph, {...opts,
         where: ['subject = ' + graphKey, 'object like ' + CORE + '/%/Document/%.json']})),
-      allPages(offset => this.children(graph, {...request, offset, apiVersion: CORE, kind: 'Document', where: ['name like %.json']}))
+      readSource('children', 'Graph-owned documents', opts => this.children(graph, {...opts,
+        apiVersion: CORE, kind: 'Document', where: ['name like %.json']}))
     ]);
-    const records = new Map();
+    signal?.throwIfAborted();
     for (const resource of documents) {
       const ref = refOf(resource);
-      if (isDocument(ref) && ref.name.endsWith('.json')) records.set(refKey(ref), {ref, resource, accepted: false});
+      if (isDocument(ref) && ref.name.endsWith('.json') && !records.has(refKey(ref))) {
+        records.set(refKey(ref), {ref, accepted: false});
+      }
     }
     for (const link of links) {
-      const {subject, context, object} = link.spec ?? {};
+      const {subject, context, predicate, object} = link.spec ?? {};
       if (graphKey !== refKey(subject) || graphKey !== refKey(context) || !isDocument(object) || !object.name.endsWith('.json')) continue;
       const key = refKey(object);
       const entry = records.get(key) ?? {ref: object, accepted: false};
       const match = /^baseline-([\da-f]{64})\.json$/.exec(object.name);
-      if (match && isRef(link.spec.predicate) && object.namespace === graph.namespace && link.metadata?.name === object.name.slice(0, -5)) {
-        Object.assign(entry, {accepted: true, digest: match[1], link});
-      } else if (!entry.link) entry.link = link;
-      records.set(key, entry);
+      if (match && refKey(predicate) === HAS_PART && object.namespace === graph.namespace &&
+          link.metadata?.name === object.name.slice(0, -5)) {
+        records.set(key, {...entry, accepted: true, digest: match[1], link: refOf(link)});
+      } else if (!entry.link) records.set(key, {...entry, link: refOf(link)});
     }
-    const accepted = [...records.values()].filter(record => record.accepted);
-    for (const record of accepted) {
-      try {
-        const response = await this.document(record.ref, options.signal);
-        const bytes = await response.arrayBuffer();
-        if (await digest(bytes) !== record.digest) throw new Error('Baseline digest does not match its filename.');
-        const manifest = JSON.parse(new TextDecoder().decode(bytes));
-        if (manifest.format !== 'corpus-baseline-v1' || refKey(manifest.graph) !== graphKey) {
-          throw new Error('Baseline format or graph does not match the acceptance link.');
-        }
-        if (manifest.previous !== null && !/^[\da-f]{64}$/.test(manifest.previous ?? '')) {
-          throw new Error('Invalid baseline predecessor.');
-        }
-        Object.assign(record, {manifest, verified: true});
-      } catch (error) {
-        if (options.signal?.aborted || error.name === 'AbortError') throw error;
-        Object.assign(record, {error: error.message, verified: false});
+    // The first page discovers records. Each requested continuation verifies a bounded batch.
+    const pending = [...records.values()].filter(record => record.accepted && record.verified === undefined);
+    if (previous) {
+      for (const record of pending.splice(0, Math.min(4, limit))) {
+        signal?.throwIfAborted();
+        records.set(refKey(record.ref), await this.verifyBaseline(record, graphKey, signal));
       }
     }
+    signal?.throwIfAborted();
+    const more = progress.links !== null || progress.children !== null || pending.length > 0;
+    const accepted = [...records.values()].filter(record => record.accepted);
     const digests = new Set(accepted.filter(record => record.verified).map(record => record.digest));
-    const predecessors = new Set(accepted.filter(record => record.verified && record.manifest.previous).map(record => record.manifest.previous));
-    const complete = accepted.every(record => record.verified) && [...predecessors].every(value => digests.has(value));
-    const heads = [];
-    for (const record of accepted) {
-      record.head = record.verified && !predecessors.has(record.digest);
-      if (record.head) heads.push(record.ref);
-    }
-    return {...slicePage([...records.values()], options), heads, competing: complete && heads.length > 1, complete};
+    const predecessors = new Set(accepted.filter(record => record.verified && record.previous).map(record => record.previous));
+    const complete = !more && !warnings.length && accepted.every(record => record.verified) &&
+      [...predecessors].every(value => digests.has(value));
+    const items = [...records.values()].map(record => ({...record,
+      acceptanceUnknown: !record.accepted && (progress.links !== null || progress.linksUnavailable),
+      head: complete && record.accepted && !predecessors.has(record.digest)}));
+    const heads = items.filter(item => item.head).map(item => item.ref);
+    const page = {items, count: more || warnings.length ? null : items.length, next: more ? offset + 1 : null,
+      replace: true, heads, competing: heads.length > 1, complete, warnings};
+    if (more) this.baselineCursors.set(page, progress);
+    return page;
   }
 }

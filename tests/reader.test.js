@@ -164,6 +164,12 @@ test('baseline discovery verifies exact bytes, retains independent heads and pen
   baseline(base,'review A');
   baseline(base,'review B');
   const pending = doc('comparison-source-2.json');
+  const forged = {...links[0], metadata: {...links[0].metadata}, spec: {...links[0].spec,
+    predicate: {namespace:'rdf', apiVersion:'rdf.chthonios.org/v1', kind:'Property', name:'type'}}};
+  forged.spec.object = doc('baseline-' + 'b'.repeat(64) + '.json');
+  forged.metadata.name = forged.spec.object.name.slice(0,-5);
+  links.push(forged);
+  const downloads = [];
   const reader = new Reader({
     get(path, params) {
       if (path.endsWith('/Document')) return list([manifest(pending)]);
@@ -172,18 +178,111 @@ test('baseline discovery verifies exact bytes, retains independent heads and pen
       assert.ok(params.w.includes('subject = ' + refKey(graph)));
       return list(links);
     },
-    bytes(path) { return new Response(bytes.get(path.split('/').pop())); }
+    bytes(path) {
+      downloads.push(path);
+      return new Response(bytes.get(path.split('/').pop()));
+    }
   });
-  const page = await reader.baselines(graph);
+  const first = await reader.baselines(graph);
+  assert.deepEqual(downloads,[]);
+  assert.equal(first.complete,false);
+  assert.equal(first.items.find(x=>x.ref.name===forged.spec.object.name).accepted,false);
+  assert.deepEqual(first.heads,[]);
+  const page = await reader.baselines(graph,{offset:first.next,previous:first});
   assert.equal(page.competing,true);
   assert.equal(page.heads.length,2);
   assert.equal(page.complete,true);
   assert.equal(page.items.find(x=>x.ref.name===pending.name).accepted,false);
   assert.equal(page.items.find(x=>x.digest===base).head,false);
+  assert.equal(downloads.length,3);
   bytes.set('baseline-' + base + '.json','{}');
-  const broken = await reader.baselines(graph);
+  const refreshed = await reader.baselines(graph);
+  const broken = await reader.baselines(graph,{offset:refreshed.next,previous:refreshed});
   assert.equal(broken.complete,false);
+  assert.deepEqual(broken.heads,[]);
   assert.match(broken.items.find(x=>x.digest===base).error,/digest/);
+});
+
+test('baseline status stays unknown when acceptance links are denied, with accessible child records preserved', async () => {
+  const file = doc('comparison-02.json');
+  const reader = new Reader({get(path) {
+    if (path.endsWith('/Statement')) throw Object.assign(new Error('Access denied (403).'),{status:403});
+    return list([manifest(file)]);
+  }});
+  const page = await reader.baselines(graph);
+  assert.equal(page.complete,false);
+  assert.equal(page.next,null);
+  assert.deepEqual(page.heads,[]);
+  assert.deepEqual(page.items[0].ref,file);
+  assert.equal(page.items[0].acceptanceUnknown,true);
+  assert.match(page.warnings.join(' '),/403/);
+});
+
+test('baseline continuation verifies each accepted file once and enforces endpoint, credential and cancellation scopes', async () => {
+  const files = new Map();
+  const links = Array.from({length: 7}, (_,i) => {
+    const bytes = JSON.stringify({format:'corpus-baseline-v1',graph,previous:null,decision:i});
+    const file = doc('baseline-' + hash(bytes) + '.json');
+    files.set(file.name,bytes);
+    const predicate = {apiVersion:'rdf.chthonios.org/v1',kind:'Property',namespace:'dcterms',name:'hasPart'};
+    return manifest({...statement,name:file.name.slice(0,-5)}, {subject:graph,context:graph,predicate,object:file});
+  });
+  const reads = [];
+  const client = {base:'https://one/iac/',auth:{controller:new AbortController()},
+    get(path,params) {
+      if (path.endsWith('/Document')) return list([]);
+      const items = links.slice(params.offset,params.offset + params.limit);
+      return list(items,{count:links.length,offset:params.offset,continue:params.offset + items.length < links.length});
+    },
+    bytes(path) {
+      const name = path.split('/').pop();
+      reads.push(name);
+      return new Response(files.get(name));
+    }};
+  const reader = new Reader(client);
+  const first = await reader.baselines(graph,{limit:8});
+  assert.equal(first.items.length,4);
+  assert.equal(reads.length,0);
+  client.base = 'https://two/iac/';
+  await assert.rejects(reader.baselines(graph,{limit:8,offset:first.next,previous:first}),/history changed/);
+  client.base = 'https://one/iac/';
+  const signal = AbortSignal.abort();
+  await assert.rejects(reader.baselines(graph,{limit:8,offset:first.next,previous:first,signal}),{name:'AbortError'});
+  const second = await reader.baselines(graph,{limit:8,offset:first.next,previous:first});
+  assert.equal(second.items.length,7);
+  assert.equal(reads.length,4);
+  assert.deepEqual(second.heads,[]);
+  const last = await reader.baselines(graph,{limit:8,offset:second.next,previous:second});
+  assert.equal(last.next,null);
+  assert.equal(last.heads.length,7);
+  assert.equal(reads.length,new Set(reads).size);
+  const previous = client.auth.controller;
+  client.auth.controller = new AbortController();
+  previous.abort();
+  await assert.rejects(reader.baselines(graph,{limit:8,offset:second.next,previous:second}),/history changed/);
+});
+
+test('aggregate search returns matches beyond the first source page and retains a raw continuation', async () => {
+  const rows = ['a','b','entry-c','d','entry-e','entry-f','g'].map(name=>manifest(doc(name)));
+  const offsets = [];
+  const reader = new Reader({get(path,params) {
+    offsets.push(params.offset);
+    const items = rows.slice(params.offset,params.offset + Math.min(params.limit, 2));
+    return list(items,{count:rows.length,offset:params.offset,size:items.length,continue:params.offset + items.length < rows.length});
+  }});
+  const first = await reader.collection('acme','resources',{limit:2,query:'entry'});
+  assert.deepEqual(first.items.map(x=>x.metadata.name),['entry-c','entry-e']);
+  assert.equal(first.sourceOffset,0);
+  assert.equal(first.next,5);
+  assert.equal(first.count,null);
+  const last = await reader.collection('acme','resources',{limit:2,query:'entry',offset:first.next});
+  assert.deepEqual(last.items.map(x=>x.metadata.name),['entry-f']);
+  assert.equal(last.sourceOffset,5);
+  assert.equal(last.next,null);
+  const none = await reader.collection('acme','resources',{limit:2,query:'unknown'});
+  assert.equal(none.count,0);
+  assert.equal(none.next,null);
+  assert.ok(offsets.includes(4));
 });
 
 test('core byte reads use escaped filenames and reject refs to bibliographic Documents', async () => {
@@ -211,4 +310,17 @@ test('document paging supports count-less lists and endpoints with only core Doc
   assert.equal(last.count,3);
   assert.equal(last.next,null);
   assert.equal(last.partial,true);
+});
+
+test('filtered aggregate pagination preserves matches when list transforms omit source rows', async () => {
+  const source = [null, 'match-a', null, 'match-b', null, 'match-c'];
+  const reader = new Reader({get(path, params) {
+    const input = source.slice(params.offset, params.offset + params.limit);
+    return list(input.filter(Boolean).map(name => manifest(doc(name))), {count:0, size:input.length});
+  }});
+  const first = await reader.collection('acme','resources',{limit:2,query:'match'});
+  assert.deepEqual(first.items.map(row=>row.metadata.name),['match-a','match-b']);
+  const last = await reader.collection('acme','resources',{limit:2,query:'match',offset:first.next});
+  assert.deepEqual(last.items.map(row=>row.metadata.name),['match-c']);
+  assert.equal(last.next,null);
 });
