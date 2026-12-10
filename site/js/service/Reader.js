@@ -132,17 +132,35 @@ export class Reader {
     const items = [];
     let start = offset;
     let total = 0;
+    let partial = false;
     for (const [version, kind] of groups) {
       // The count is still needed when the display page ends in an earlier group.
       const remaining = Math.max(1, limit - items.length);
-      const page = await this.kind(namespace, version, kind, {...options, offset: start, limit: remaining});
-      if (page.count == null) throw new Error('A versioned Document list did not report its total.');
+      const read = (offset, limit) => this.kind(namespace, version, kind, {...options, offset, limit});
+      let page;
+      try {
+        page = await read(start, remaining);
+      } catch (error) {
+        if (version !== BIBO || ![400, 404].includes(error.status)) throw error;
+        partial = true;
+        continue;
+      }
       if (items.length < limit) items.push(...page.items);
-      total += page.count;
-      if (page.next !== null) return {items, next: offset + items.length, count: null};
-      start = Math.max(0, start - page.count);
+      if (page.next !== null) return {items, next: offset + items.length, count: null, partial};
+      let length = page.count ?? start + page.items.length;
+      // An out-of-range offset on a count-less server does not reveal the group's actual length.
+      if (page.count === null && !page.items.length && start > 0) {
+        let cursor = 0;
+        do {
+          const earlier = await read(cursor, PAGE_SIZE);
+          length = cursor + earlier.items.length;
+          cursor = earlier.next;
+        } while (cursor !== null && cursor < start);
+      }
+      total += length;
+      start = Math.max(0, start - length);
     }
-    return {items, count: total, next: offset + items.length < total ? offset + items.length : null};
+    return {items, count: total, next: offset + items.length < total ? offset + items.length : null, partial};
   }
 
   async catalog(options = {}) {

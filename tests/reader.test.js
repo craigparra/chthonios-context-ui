@@ -197,3 +197,18 @@ test('core byte reads use escaped filenames and reject refs to bibliographic Doc
   assert.equal(reader.documentURL(ref),'https://reader.test/custom/iac' + path);
   assert.throws(()=>reader.document({...ref,apiVersion:'bibo.chthonios.org/v1'}),/core Document/);
 });
+
+test('document paging supports count-less lists and endpoints with only core Documents', async () => {
+  const files = [doc('one'),doc('two')].map(ref => manifest(ref));
+  const bibliographic = manifest({...doc('three'), apiVersion:'bibo.chthonios.org/v1'});
+  const reader = new Reader({get(path, params) {
+    if (path.endsWith('/DocumentPart')) throw Object.assign(new Error('Kind unavailable'),{status:400});
+    const group = params.apiVersion === CORE ? files : [bibliographic];
+    return list(group.slice(params.offset,params.offset + params.limit),{continue:params.offset + params.limit < group.length});
+  }});
+  const last = await reader.collection('acme','documents',{limit:2,offset:2});
+  assert.deepEqual(last.items,[bibliographic]);
+  assert.equal(last.count,3);
+  assert.equal(last.next,null);
+  assert.equal(last.partial,true);
+});
