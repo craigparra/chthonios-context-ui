@@ -49,13 +49,15 @@ export default {
     let resolveLogin, activePrompt, request, lastProfile, focusBeforeDialog;
     const section = computed(() => route.value.section);
     const ns = computed(() => route.value.ns || '');
-    const graph = computed(() => parseKey(route.value.graph));
+    const graphKey = computed(() => route.value.graph);
+    const graph = computed(() => parseKey(graphKey.value));
+    const graphTitle = ref('');
     const selectedKey = computed(() => route.value.ref);
     const selected = computed(() => parseKey(selectedKey.value));
     const profile = computed(() => Object.hasOwn(profiles, route.value.profile) ? profiles[route.value.profile] : null);
     const isStatements = computed(() => section.value === 'statements' || (section.value === 'kind' && route.value.version === CONTEXT && route.value.kind === 'Statement'));
     const title = computed(() => {
-      if (graph.value) return graph.value.name;
+      if (graph.value) return graphTitle.value || graph.value.name;
       if (section.value === 'overview') return ns.value;
       if (section.value === 'kind') return route.value.kind;
       return sections[section.value]?.[0] || 'Unknown view';
@@ -142,6 +144,16 @@ export default {
     }
     const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','q','field','offset','doctype'].map(k=>route.value[k])));
     watch([scope,epoch], load, {immediate:true});
+    watch([graphKey, profile, epoch], async (_, __, cleanup) => {
+      graphTitle.value = '';
+      if (!graph.value || !profile.value) return;
+      const controller = new AbortController();
+      cleanup(() => controller.abort());
+      try {
+        const resource = await reader.detail(graph.value, controller.signal);
+        if (!controller.signal.aborted) graphTitle.value = label(resource);
+      } catch { /* A graph reference remains navigable without access to its metadata. */ }
+    }, {immediate:true});
     function documentType(type) {
       location.hash = href({doctype:type, offset:null, trail:null, ref:null, tab:null});
     }

@@ -145,7 +145,7 @@ export default {
               <p v-if="item.head">Recorded baseline head</p>
               <p v-if="item.link">Membership Statement · <ResourceValue :value="refOf(item.link)" @open="$emit('open',$event)" /></p>
               <p v-if="item.error" role="status">{{ item.error }}</p>
-              <p v-if="item.manifest?.complete === false" class="ins-notice">Partial source coverage</p>
+              <p v-if="item.fullSourceCoverage === false" class="ins-notice">Partial source coverage</p>
             </li></ul>
           </ReadSection>
           <ReadSection v-else-if="tab === 'similar'" title="Similar Statements" empty="The service returned no similar Statements."

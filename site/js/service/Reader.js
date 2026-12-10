@@ -325,7 +325,7 @@ export class Reader {
       if (manifest.previous !== null && !/^[\da-f]{64}$/.test(manifest.previous ?? '')) {
         throw new Error('Invalid baseline predecessor.');
       }
-      return {...record, previous: manifest.previous, verified: true};
+      return {...record, previous: manifest.previous, fullSourceCoverage: manifest.complete, verified: true};
     } catch (error) {
       if (signal?.aborted || error.name === 'AbortError') throw error;
       return {...record, verified: false, error: error.message};
