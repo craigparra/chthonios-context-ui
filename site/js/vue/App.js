@@ -3,7 +3,7 @@ import Graph from './Graph.js';
 import NamespaceOverview from './NamespaceOverview.js';
 import Inspector from './Inspector.js';
 import { profiles } from '../config/config.js';
-import { CONTEXT, CORE, refKey, refOf, parseKey, label, termText, description } from '../service/resources.js';
+import { CONTEXT, CORE, refKey, refOf, parseKey, label, termText } from '../service/resources.js';
 import { readRoute, routeHref } from './navigation.js';
 import { appearance } from './preferences.js';
 import { vocabularyNames } from './vocabularies.js';
@@ -21,6 +21,8 @@ const sections = {
 };
 const globalSections = ['namespaces', 'schemes', 'documents', 'kinds'];
 const scopedSections = ['overview', 'graphs', 'statements', 'schemes', 'documents', 'resources', 'kinds'];
+// Document types in the reference pack's curated BIBO vocabulary.
+const sourceKinds = ['Article','Book','BookSection','Chapter','Collection','Document','DocumentPart','Email','Excerpt','LegalDocument','Letter','Manual','Note','Patent','Quote','Report','Series','Slide','Slideshow','Specification','Standard','Webpage','Website'];
 const globalKinds = { schemes: ['skos.chthonios.org/v1', 'ConceptScheme'], documents: [CORE, 'Document'] };
 const intro = {
   namespaces: 'Open a namespace to explore its graphs, vocabulary and source documents.',
@@ -48,10 +50,16 @@ export default {
     const section = computed(() => route.value.section);
     const ns = computed(() => route.value.ns || '');
     const graph = computed(() => parseKey(route.value.graph));
-    const selected = computed(() => parseKey(route.value.ref));
+    const selectedKey = computed(() => route.value.ref);
+    const selected = computed(() => parseKey(selectedKey.value));
     const profile = computed(() => Object.hasOwn(profiles, route.value.profile) ? profiles[route.value.profile] : null);
     const isStatements = computed(() => section.value === 'statements' || (section.value === 'kind' && route.value.version === CONTEXT && route.value.kind === 'Statement'));
-    const title = computed(() => graph.value ? graph.value.name : section.value === 'overview' ? ns.value : section.value === 'kind' ? route.value.kind : sections[section.value]?.[0] || 'Unknown view');
+    const title = computed(() => {
+      if (graph.value) return graph.value.name;
+      if (section.value === 'overview') return ns.value;
+      if (section.value === 'kind') return route.value.kind;
+      return sections[section.value]?.[0] || 'Unknown view';
+    });
     const href = (patch) => routeHref({ ...route.value, ...patch });
     const sectionHref = (key, scope = ns.value) => routeHref({profile: route.value.profile, ns: scope, section:key});
     const openRef = (resource) => { location.hash = href({ref:refKey(resource), tab:null}); menu.value = false; };
@@ -121,6 +129,7 @@ export default {
         else if (r.section === 'namespaces') result = await reader.namespaces(opts);
         else if (r.section === 'kinds') result = await reader.catalog({...opts,namespace:r.ns});
         else if (r.section === 'kind') result = await reader.kind(r.ns || null,r.version,r.kind,opts);
+        else if (r.section === 'documents' && sourceKinds.includes(r.doctype)) result = await reader.kind(r.ns || null,'bibo.chthonios.org/v1',r.doctype,opts);
         else if (r.ns && scopedSections.includes(r.section)) result = await reader.collection(r.ns,r.section,opts);
         else if (globalKinds[r.section]) result = await reader.kind(null,...globalKinds[r.section],opts);
         else throw new Error('Unknown collection. Choose a section from the navigation.');
@@ -131,8 +140,14 @@ export default {
         if (!controller.signal.aborted) { pending.value = false; signedIn.value = auth.authenticated; }
       }
     }
-    const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','q','field','offset'].map(k=>route.value[k])));
+    const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','q','field','offset','doctype'].map(k=>route.value[k])));
     watch([scope,epoch], load, {immediate:true});
+    function documentType(type) {
+      location.hash = href({doctype:type, offset:null, trail:null, ref:null, tab:null});
+    }
+    const trail = computed(() => (route.value.trail || '').split(',').filter(Boolean).map(Number).filter(n => Number.isSafeInteger(n) && n >= 0));
+    const nextHref = computed(() => href({offset:page.value.next,trail:[...trail.value,offset.value].join(','),ref:null,tab:null}));
+    const previousHref = computed(() => href({offset:trail.value.at(-1) || null,trail:trail.value.slice(0,-1).join(','),ref:null,tab:null}));
     function selectTab(tab) { location.hash = href({tab}); }
     function syncRoute() {
       route.value = readRoute(); search.value = route.value.q || ''; field.value = route.value.field || 'name'; menu.value = false;
@@ -141,13 +156,14 @@ export default {
     function logout() {
       request?.abort(); auth.clear(); signedIn.value = false; rows.value = [];
       dialog.value = null;
-      location.hash = sectionHref('namespaces','');
-      refresh();
+      const home = sectionHref('namespaces','');
+      if (location.hash === home) refresh();
+      else location.hash = home;
     }
     function setProfile(id) {
       location.hash = routeHref({profile:id,section:'namespaces'}); dialog.value = null;
     }
-    function find() { location.hash = href({q:search.value.trim(),field:field.value,offset:null,ref:null,tab:null}); }
+    function find() { location.hash = href({q:search.value.trim(),field:field.value,offset:null,trail:null,ref:null,tab:null}); }
     function clearFind() { search.value = ''; find(); }
     function graphInfo(tab) { location.hash = href({ref:refKey(graph.value),tab}); }
     watch(selected, async (value, prev) => {
@@ -168,7 +184,7 @@ export default {
     onBeforeUnmount(() => {request?.abort(); auth.clear(); window.removeEventListener('hashchange',syncRoute);window.removeEventListener('keydown',keys);});
     return {route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
       rows,page,pending,failure,epoch,signedIn,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
-      href,selectTab,sectionHref,rowHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,
-      namespaceTitle,vocabularyNames,refKey,refOf,label,description,termText};
+      href,selectTab,sectionHref,rowHref,sourceKinds,documentType,nextHref,previousHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,
+      namespaceTitle,refKey,refOf,label,termText};
   },
 };

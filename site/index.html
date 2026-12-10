@@ -32,6 +32,7 @@
         <a v-for="s in globalSections" :key="s" :href="sectionHref(s,'')" :aria-current="(!ns && s===section) ? 'page' : null">
           <i aria-hidden="true" class="ph" :class="'ph-'+sections[s][1]"></i>{{sections[s][0]}}
         </a>
+        <a :href="sectionHref('overview','default')" :aria-current="ns==='default' && section==='overview' ? 'page' : null"><i aria-hidden="true" class="ph ph-folder"></i>Default namespace</a>
       </nav>
       <nav v-if="ns" aria-label="Namespace">
         <p class="rail-label">Namespace</p>
@@ -68,6 +69,10 @@
               <input ref="searchInput" type="search" :placeholder="section==='namespaces' ? 'Find a namespace…' : 'Search '+title.toLowerCase()+'…'" aria-label="Search collection" v-model="search">
               <button type="submit" class="search-submit" aria-label="Run search"><i aria-hidden="true" class="ph ph-arrow-elbow-down-left"></i></button>
             </form>
+            <select v-if="section==='documents'" :value="route.doctype || ''" aria-label="Document type" @change="documentType($event.target.value)">
+              <option value="">{{ns ? 'Files and document records' : 'Stored files'}}</option>
+              <optgroup label="Bibliographic sources"><option v-for="kind in sourceKinds" :value="kind">{{kind}}</option></optgroup>
+            </select>
             <select v-if="isStatements" aria-label="Search field" v-model="field" @change="find">
               <option v-for="f in ['name','subject','predicate','object','context']" :value="f">{{f}}</option>
             </select>
@@ -78,7 +83,7 @@
           <div v-else-if="failure" class="state" role="alert"><i aria-hidden="true" class="ph ph-warning-circle"></i><p>{{failure}}</p><button class="quiet" @click="refresh">Retry</button> <button class="quiet" @click="dialog='connection'">Connection</button></div>
           <template v-else>
             <div class="result-summary"><span>{{section==='namespaces' ? 'Namespace directory' : section==='kinds' ? 'Kind directory' : isStatements ? 'Statement collection' : title}}</span>
-              <span aria-live="polite">{{rows.length ? offset+1+'–'+(offset+rows.length) : '0'}}<template v-if="page.count!=null"> of {{page.count}}</template><template v-else-if="hasNext"> · more available</template></span>
+              <span v-if="page.sourceOffset!=null" aria-live="polite">{{rows.length}} {{rows.length===1 ? 'match' : 'matches'}} shown</span><span v-else aria-live="polite">{{rows.length ? offset+1+'–'+(offset+rows.length) : '0'}}<template v-if="page.count!=null"> of {{page.count}}</template><template v-else-if="hasNext"> · more available</template></span>
             </div>
             <p v-if="page.partial" class="filter-note">Some document kinds are unavailable on this endpoint.</p>
             <graph-view v-if="isStatements && route.view==='graph' && rows.length" :statements="rows" :selected="selected" @open="openRef"></graph-view>
@@ -94,8 +99,8 @@
             </div>
             <div v-else class="state"><i aria-hidden="true" class="ph ph-folder-open"></i><p>{{route.q ? 'No matching entries on this page.' : 'This collection has no entries on this page.'}}</p><button v-if="route.q" class="quiet" @click="clearFind">Clear search</button></div>
             <nav v-if="offset || hasNext" class="paging" aria-label="Collection pages">
-              <a v-if="offset" class="quiet" :href="href({offset:Math.max(0,offset-(section==='namespaces'?48:30)),ref:null,tab:null})"><i aria-hidden="true" class="ph ph-arrow-left"></i>Previous page</a>
-              <a v-if="hasNext" class="quiet" :href="href({offset:page.next,ref:null,tab:null})">Next page<i aria-hidden="true" class="ph ph-arrow-right"></i></a>
+              <a v-if="offset" class="quiet" :href="previousHref"><i aria-hidden="true" class="ph ph-arrow-left"></i>Previous page</a>
+              <a v-if="hasNext" class="quiet" :href="nextHref">Next page<i aria-hidden="true" class="ph ph-arrow-right"></i></a>
             </nav>
           </template>
         </section>

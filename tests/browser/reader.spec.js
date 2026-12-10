@@ -100,3 +100,35 @@ test('appearance persists and navigation works on a narrow screen', async ({page
   await expect(page.locator('.entry')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
+
+test('browse a corpus source published as a BIBO Article', async ({page}) => {
+  const version = 'bibo.chthonios.org/v1';
+  const article = manifest({kind:'Article',apiVersion:version,namespace:'corpus',name:'essay'}, {dcterms:{title:'The original essay'}});
+  await page.route('**/iac/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/Article') && url.searchParams.get('apiVersion')===version) return route.fulfill({json:listing([article])});
+    if (url.pathname.endsWith('/Article/essay')) return route.fulfill({json:article});
+    return route.fulfill({json:listing([])});
+  });
+  await page.goto('/#profile=primary&ns=corpus&section=documents');
+  await page.getByLabel('Document type').selectOption('Article');
+  await page.locator('.entry').filter({hasText:'The original essay'}).click();
+  await expect(page.locator('.ins-header h2')).toHaveText('The original essay');
+  await page.reload();
+  await expect(page.getByLabel('Document type')).toHaveValue('Article');
+  await expect(page.locator('.ins-header h2')).toHaveText('The original essay');
+});
+
+test('an unknown shared endpoint can be recovered from the connection dialog', async ({page}) => {
+  const endpoints = [];
+  await page.route('**/iac/**', route => {
+    endpoints.push(route.request().url());
+    return route.fulfill({json:listing([exampleNS])});
+  });
+  await page.goto('/#profile=missing&section=namespaces');
+  await expect(page.getByRole('alert')).toContainText('Unknown endpoint profile');
+  expect(endpoints).toEqual([]);
+  await page.locator('.endpoint').click();
+  await page.getByRole('combobox',{name:'Endpoint'}).selectOption('primary');
+  await expect(page.locator('.entry')).toContainText('corpus');
+});

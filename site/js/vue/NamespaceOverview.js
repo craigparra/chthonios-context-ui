@@ -1,5 +1,5 @@
 import { shallowRef, watch } from 'vue';
-import { refOf, refKey, label, termText } from '../service/resources.js';
+import { refKey, label, termText } from '../service/resources.js';
 import { routeHref } from './navigation.js';
 
 const sections = [
@@ -36,7 +36,7 @@ export default {
       if (section !== 'statements') return label(item);
       return [item.spec.subject,item.spec.predicate,item.spec.object].map(termText).join(' · ');
     }
-    return {groups,collectionHref,itemHref,itemLabel,refOf,refKey};
+    return {groups,collectionHref,itemHref,itemLabel,refKey};
   },
   template: `
     <div class="overview-grid">

@@ -25,7 +25,7 @@ The first request is anonymous. A Basic challenge opens a sign-in dialog and res
 
 - The namespace overview links to graph, scheme, document and Statement collections. Use the graph/list switch to change how a page of Statements is drawn. Select **Next page** to explore beyond the displayed results.
 - Select a scheme to explore its concepts, or follow a typed reference across namespaces. **Relationships** shows incoming and outgoing Statements. **Details** contains the manifest, retained revisions and children.
-- Core Documents open as Markdown, HTML, text or downloadable files. The reader renders published graph data with its own viewer. Source scripts stay inert.
+- In **Documents**, the document type selector includes bibliographic sources such as BIBO Articles, Reports and Specifications. Core Documents open as Markdown, HTML, text or downloadable files. The reader renders published graph data with its own viewer. Source scripts stay inert.
 - **Reconciliation** shows the graph’s linked baselines and comparison records. Follow document references to their source revisions and claims. Ingestion, rescoring and review decisions remain in the agent workflow.
 - Copy the address bar to share the current profile, scope, page, selection and inspector tab. Press `/` to focus collection search and Escape to dismiss the inspector or dialog.
 
