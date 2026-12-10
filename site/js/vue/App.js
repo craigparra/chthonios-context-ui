@@ -1,0 +1,174 @@
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import Graph from './Graph.js';
+import NamespaceOverview from './NamespaceOverview.js';
+import Inspector from './Inspector.js';
+import { profiles } from '../config/config.js';
+import { CONTEXT, CORE, refKey, refOf, parseKey, label, termText, description } from '../service/resources.js';
+import { readRoute, routeHref } from './navigation.js';
+import { appearance } from './preferences.js';
+import { vocabularyNames } from './vocabularies.js';
+
+const sections = {
+  overview: ['Overview', 'house'],
+  namespaces: ['Namespaces', 'squares-four'],
+  resources: ['Resources', 'stack'],
+  graphs: ['Named graphs', 'graph'],
+  schemes: ['Concept schemes', 'tree-structure'],
+  statements: ['Statements', 'arrows-left-right'],
+  documents: ['Documents', 'files'],
+  kinds: ['Resource kinds', 'shapes'],
+  kind: ['Resources', 'stack'],
+};
+const globalSections = ['namespaces', 'schemes', 'documents', 'kinds'];
+const scopedSections = ['overview', 'graphs', 'statements', 'schemes', 'documents', 'resources', 'kinds'];
+const globalKinds = { schemes: ['skos.chthonios.org/v1', 'ConceptScheme'], documents: [CORE, 'Document'] };
+const intro = {
+  namespaces: 'Open a namespace to explore its graphs, vocabulary and source documents.',
+  resources: 'Browse the resources held in this namespace.',
+  graphs: 'Explore the claims, sources and activity of a named graph.',
+  schemes: 'Follow concepts, their relationships and the schemes that organize them.',
+  statements: 'Follow a claim from its subject and predicate to its object and evidence.',
+  documents: 'Read source material, published graph views and agent transcripts.',
+  kinds: 'Browse the resource kinds advertised by this endpoint.',
+};
+
+export default {
+  components: { NamespaceOverview, GraphView: Graph, ResourceInspector: Inspector },
+  setup() {
+    const client = inject('client'), auth = inject('auth'), reader = inject('reader');
+    reader.client = client;
+    const route = shallowRef(readRoute());
+    const rows = shallowRef([]), page = ref({ next: null, count: null });
+    const pending = ref(false), failure = ref(''), epoch = ref(0), signedIn = ref(false);
+    const search = ref(route.value.q || ''), field = ref(route.value.field || 'name');
+    const dialog = ref(null), prompt = shallowRef(null), menu = ref(false);
+    const username = ref(''), password = ref(''), searchInput = ref(null), modal = ref(null), firstInput = ref(null);
+    const listRoot = ref(null), inspectorRoot = ref(null);
+    let resolveLogin, activePrompt, request, lastProfile, focusBeforeDialog;
+    const section = computed(() => route.value.section);
+    const ns = computed(() => route.value.ns || '');
+    const graph = computed(() => parseKey(route.value.graph));
+    const selected = computed(() => parseKey(route.value.ref));
+    const profile = computed(() => Object.hasOwn(profiles, route.value.profile) ? profiles[route.value.profile] : null);
+    const isStatements = computed(() => section.value === 'statements' || (section.value === 'kind' && route.value.version === CONTEXT && route.value.kind === 'Statement'));
+    const title = computed(() => graph.value ? graph.value.name : section.value === 'overview' ? ns.value : section.value === 'kind' ? route.value.kind : sections[section.value]?.[0] || 'Unknown view');
+    const href = (patch) => routeHref({ ...route.value, ...patch });
+    const sectionHref = (key, scope = ns.value) => routeHref({profile: route.value.profile, ns: scope, section:key});
+    const openRef = (resource) => { location.hash = href({ref:refKey(resource), tab:null}); menu.value = false; };
+    const openGraph = (resource) => { location.hash = routeHref({profile:route.value.profile,ns:resource.namespace,section:'statements',graph:refKey(resource),view:'graph'}); };
+    const hasNext = computed(() => page.value.next != null);
+    const offset = computed(() => Math.max(0, Number(route.value.offset) || 0));
+    const namespaceTitle = (row) => {
+      const name = row.metadata.name;
+      const serverLabel = label(row);
+      return serverLabel && serverLabel !== name && serverLabel !== 'default:' + name ? serverLabel : vocabularyNames.get(name) || name;
+    };
+    function rowHref(row) {
+      if (section.value === 'namespaces') return sectionHref('overview', row.metadata.name);
+      if (section.value === 'kinds') return routeHref({profile:route.value.profile,ns:ns.value,section:'kind',version:row.apiVersion,kind:row.kind});
+      if (section.value === 'graphs') return routeHref({profile:route.value.profile,ns:ns.value,section:'statements',graph:refKey(refOf(row)),view:'graph'});
+      return href({ref:refKey(refOf(row)),tab:null});
+    }
+    function finishPrompt(result) {
+      const done = resolveLogin;
+      if (!done) return;
+      resolveLogin = null; activePrompt = null;
+      password.value = ''; username.value = ''; prompt.value = null; dialog.value = null;
+      done(result);
+    }
+    auth.onChallenge = (challenge) => new Promise(resolve => {
+      activePrompt = challenge; resolveLogin = resolve; prompt.value = challenge;
+      username.value = ''; password.value = ''; dialog.value = 'login';
+      const abort = () => { if (activePrompt === challenge) finishPrompt(null); };
+      if (challenge.signal?.aborted) abort();
+      else challenge.signal?.addEventListener('abort', abort, {once:true});
+    });
+    auth.onChange = (value) => { signedIn.value = value; };
+    function closeDialog() {
+      if (dialog.value === 'login') finishPrompt(null);
+      else dialog.value = null;
+    }
+    watch(dialog, async (value, previous) => {
+      if (value) {
+        if (!previous) focusBeforeDialog = document.activeElement;
+        await nextTick();
+        if (!modal.value?.open) modal.value?.showModal();
+        firstInput.value?.focus();
+      } else {
+        modal.value?.close();
+        focusBeforeDialog?.focus?.();
+      }
+    }, {flush:'post'});
+    async function load() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      rows.value = []; page.value = {next:null,count:null}; failure.value = '';
+      pending.value = true;
+      const r = route.value;
+      try {
+        if (lastProfile !== r.profile) {
+          auth.clear(); signedIn.value = false; lastProfile = undefined;
+          if (!profile.value) throw new Error('Unknown endpoint profile. Choose an endpoint to continue.');
+          client.configure(new URL(profile.value.base, location.href).href, auth);
+          lastProfile = r.profile;
+        }
+        const opts = {offset:offset.value,limit:section.value === 'namespaces' ? 48 : 30,signal:controller.signal,query:r.q || '',queryField:r.field || 'name'};
+        if (r.section === 'overview' && r.ns) return;
+        let result;
+        if (r.graph && !graph.value) throw new Error('Invalid graph reference in this link.');
+        if (graph.value) result = await reader.graphStatements(graph.value,opts);
+        else if (r.section === 'namespaces') result = await reader.namespaces(opts);
+        else if (r.section === 'kinds') result = await reader.catalog({...opts,namespace:r.ns});
+        else if (r.section === 'kind') result = await reader.kind(r.ns || null,r.version,r.kind,opts);
+        else if (r.ns && scopedSections.includes(r.section)) result = await reader.collection(r.ns,r.section,opts);
+        else if (globalKinds[r.section]) result = await reader.kind(null,...globalKinds[r.section],opts);
+        else throw new Error('Unknown collection. Choose a section from the navigation.');
+        if (!controller.signal.aborted) { rows.value = result.items; page.value = result; }
+      } catch (error) {
+        if (!controller.signal.aborted) failure.value = error.message || String(error);
+      } finally {
+        if (!controller.signal.aborted) { pending.value = false; signedIn.value = auth.authenticated; }
+      }
+    }
+    const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','q','field','offset'].map(k=>route.value[k])));
+    watch([scope,epoch], load, {immediate:true});
+    function selectTab(tab) { location.hash = href({tab}); }
+    function syncRoute() {
+      route.value = readRoute(); search.value = route.value.q || ''; field.value = route.value.field || 'name'; menu.value = false;
+    }
+    function refresh() { epoch.value++; }
+    function logout() {
+      request?.abort(); auth.clear(); signedIn.value = false; rows.value = [];
+      dialog.value = null;
+      location.hash = sectionHref('namespaces','');
+      refresh();
+    }
+    function setProfile(id) {
+      location.hash = routeHref({profile:id,section:'namespaces'}); dialog.value = null;
+    }
+    function find() { location.hash = href({q:search.value.trim(),field:field.value,offset:null,ref:null,tab:null}); }
+    function clearFind() { search.value = ''; find(); }
+    function graphInfo(tab) { location.hash = href({ref:refKey(graph.value),tab}); }
+    watch(selected, async (value, prev) => {
+      await nextTick();
+      if (value) inspectorRoot.value?.focus();
+      else if (prev) listRoot.value?.focus();
+    });
+    function keys(event) {
+      if (event.key === 'Escape' && !dialog.value) {
+        if (menu.value) menu.value = false;
+        else if (selected.value) location.hash = href({ref:null, tab:null});
+      }
+      if (event.key === '/' && !dialog.value && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) {
+        event.preventDefault(); searchInput.value?.focus();
+      }
+    }
+    onMounted(() => { window.addEventListener('hashchange', syncRoute); window.addEventListener('keydown', keys); });
+    onBeforeUnmount(() => {request?.abort(); auth.clear(); window.removeEventListener('hashchange',syncRoute);window.removeEventListener('keydown',keys);});
+    return {route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
+      rows,page,pending,failure,epoch,signedIn,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
+      href,selectTab,sectionHref,rowHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,
+      namespaceTitle,vocabularyNames,refKey,refOf,label,description,termText};
+  },
+};

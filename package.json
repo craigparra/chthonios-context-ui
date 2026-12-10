@@ -1,0 +1,31 @@
+{
+  "name": "chthonios-context-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/vendor.js",
+    "start": "npm run build && node scripts/serve.js",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "@alt-javascript/boot": "3.0.7",
+    "@alt-javascript/boot-vue": "3.0.7",
+    "@alt-javascript/cdi": "3.0.7",
+    "@alt-javascript/common": "3.0.7",
+    "@alt-javascript/config": "3.0.7",
+    "@alt-javascript/logger": "3.0.7",
+    "@fontsource/dm-sans": "5.3.1",
+    "@fontsource/playfair-display": "5.3.1",
+    "@fontsource/source-sans-3": "5.3.2",
+    "@phosphor-icons/web": "2.1.2",
+    "cytoscape": "3.35.1",
+    "dompurify": "3.5.1",
+    "marked": "17.0.6",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2"
+  }
+}

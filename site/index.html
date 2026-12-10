@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en" data-theme="ink">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Chthonios · Context reader</title>
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./vendor/icons.css">
+  <link rel="stylesheet" href="./css/main.css">
+  <link rel="stylesheet" href="./css/inspector.css">
+  <script type="importmap">
+  {"imports":{"vue":"./vendor/vue.js","cytoscape":"./vendor/cytoscape.js","marked":"./vendor/marked.js","dompurify":"./vendor/purify.js","@alt-javascript/boot-vue":"./vendor/alt-javascript-boot-vue-esm.js","@alt-javascript/cdi":"./vendor/alt-javascript-cdi-esm.js"}}
+  </script>
+</head>
+<body>
+<div id="startup" hidden><h1>Unable to start Context reader</h1><p></p></div>
+<noscript>This graph reader requires JavaScript.</noscript>
+<div id="app" v-cloak>
+  <a class="skip" href="#workspace" @click.prevent="$refs.listRoot?.focus()">Skip to workspace</a>
+  <header class="mast">
+    <button class="icon-btn mobile" aria-label="Toggle navigation" :aria-expanded="menu" @click="menu=!menu"><i aria-hidden="true" class="ph ph-list"></i></button>
+    <a class="brand" :href="sectionHref('namespaces','')"><img src="./icon.svg" alt=""><span>Chthonios</span></a>
+    <span class="brand-divider"></span><span class="product">Context reader</span>
+    <button class="endpoint" @click="dialog='connection'"><i aria-hidden="true" class="ph ph-plugs-connected"></i>{{profile?.name || 'Choose endpoint'}}<i aria-hidden="true" class="ph ph-caret-down"></i></button>
+  </header>
+  <div class="layout">
+    <button v-if="menu" class="scrim" aria-label="Close navigation" @click="menu=false"></button>
+    <aside class="rail" :class="{expanded:menu}">
+      <nav aria-label="Library">
+        <p class="rail-label">Library</p>
+        <a v-for="s in globalSections" :key="s" :href="sectionHref(s,'')" :aria-current="(!ns && s===section) ? 'page' : null">
+          <i aria-hidden="true" class="ph" :class="'ph-'+sections[s][1]"></i>{{sections[s][0]}}
+        </a>
+      </nav>
+      <nav v-if="ns" aria-label="Namespace">
+        <p class="rail-label">Namespace</p>
+        <p class="rail-ns"><i aria-hidden="true" class="ph ph-folder-open"></i>{{ns}}</p>
+        <a v-for="s in scopedSections" :key="s" :href="sectionHref(s)" :aria-current="s===section || (section==='kind' && s==='kinds') ? 'page' : null">
+          <i aria-hidden="true" class="ph" :class="'ph-'+sections[s][1]"></i>{{sections[s][0]}}
+        </a>
+      </nav>
+      <div class="rail-foot">
+        <button @click="dialog='appearance'; menu=false"><i aria-hidden="true" class="ph ph-sliders-horizontal"></i>Appearance</button>
+        <button @click="dialog='connection'; menu=false"><i aria-hidden="true" class="ph ph-plugs"></i>Connection</button>
+      </div>
+    </aside>
+    <main id="workspace" tabindex="-1" ref="listRoot">
+      <div class="breadcrumb">
+        <a :href="sectionHref('namespaces','')"><i aria-hidden="true" class="ph ph-books"></i>Library</a>
+        <template v-if="ns"><i aria-hidden="true" class="ph ph-caret-right"></i><a :href="sectionHref('overview')">{{ns}}</a></template>
+        <i aria-hidden="true" class="ph ph-caret-right"></i><span>{{graph ? 'Named graph' : section==='overview' ? 'Overview' : title}}</span>
+      </div>
+      <header class="page-heading">
+        <div><h1>{{title}}</h1><p v-if="graph">{{graph.namespace}} · {{graph.kind}}</p><p v-else-if="section==='overview'">Namespace overview</p><p v-else-if="intro[section]">{{intro[section]}}</p><p v-else>{{route.version}}</p></div>
+        <button class="quiet refresh" @click="refresh" :disabled="pending"><i aria-hidden="true" class="ph ph-arrow-clockwise"></i>Refresh</button>
+      </header>
+      <div class="graph-links" v-if="graph">
+        <button class="quiet" @click="graphInfo('overview')"><i aria-hidden="true" class="ph ph-info"></i>Graph details</button>
+        <button class="quiet" @click="graphInfo('activity')"><i aria-hidden="true" class="ph ph-clock-counter-clockwise"></i>Session activity</button>
+        <button class="quiet" @click="graphInfo('reconciliation')"><i aria-hidden="true" class="ph ph-git-diff"></i>Reconciliation</button>
+      </div>
+      <namespace-overview v-if="section==='overview' && ns && profile" :key="route.profile+'|'+epoch" :reader="reader" :profile="route.profile" :namespace="ns"></namespace-overview>
+      <div v-else class="reading-layout" :class="{inspecting:selected && profile}">
+        <section class="collection" :aria-label="title">
+          <div class="toolbar">
+            <form role="search" class="search" @submit.prevent="find"><i aria-hidden="true" class="ph ph-magnifying-glass"></i>
+              <input ref="searchInput" type="search" :placeholder="section==='namespaces' ? 'Find a namespace…' : 'Search '+title.toLowerCase()+'…'" aria-label="Search collection" v-model="search">
+              <button type="submit" class="search-submit" aria-label="Run search"><i aria-hidden="true" class="ph ph-arrow-elbow-down-left"></i></button>
+            </form>
+            <select v-if="isStatements" aria-label="Search field" v-model="field" @change="find">
+              <option v-for="f in ['name','subject','predicate','object','context']" :value="f">{{f}}</option>
+            </select>
+            <div class="switch" v-if="isStatements"><a :class="{active:route.view!=='graph'}" :href="href({view:null})"><i aria-hidden="true" class="ph ph-list-bullets"></i>List</a><a :class="{active:route.view==='graph'}" :href="href({view:'graph'})"><i aria-hidden="true" class="ph ph-graph"></i>Graph</a></div>
+          </div>
+          <p v-if="route.q" class="filter-note">Results for “{{route.q}}” <button @click="clearFind">Clear search</button></p>
+          <p v-if="pending" class="state" role="status">Loading {{title.toLowerCase()}}…</p>
+          <div v-else-if="failure" class="state" role="alert"><i aria-hidden="true" class="ph ph-warning-circle"></i><p>{{failure}}</p><button class="quiet" @click="refresh">Retry</button> <button class="quiet" @click="dialog='connection'">Connection</button></div>
+          <template v-else>
+            <div class="result-summary"><span>{{section==='namespaces' ? 'Namespace directory' : section==='kinds' ? 'Kind directory' : isStatements ? 'Statement collection' : title}}</span>
+              <span aria-live="polite">{{rows.length ? offset+1+'–'+(offset+rows.length) : '0'}}<template v-if="page.count!=null"> of {{page.count}}</template><template v-else-if="hasNext"> · more available</template></span>
+            </div>
+            <p v-if="page.partial" class="filter-note">Some document kinds are unavailable on this endpoint.</p>
+            <graph-view v-if="isStatements && route.view==='graph' && rows.length" :statements="rows" :selected="selected" @open="openRef"></graph-view>
+            <div v-else-if="rows.length" class="entries" :class="{directory:section==='namespaces'}">
+              <a v-for="item in rows" :key="section==='kinds' ? item.apiVersion+'/'+item.kind : refKey(refOf(item))" class="entry" :href="rowHref(item)" :aria-current="selected && item.metadata && refKey(refOf(item))===route.ref ? 'true' : null">
+                <span class="item-icon"><i aria-hidden="true" class="ph" :class="'ph-'+(sections[section]?.[1] || 'stack')"></i></span>
+                <span class="entry-text" v-if="section==='namespaces'"><strong>{{namespaceTitle(item)}}</strong><small v-if="namespaceTitle(item)!==item.metadata.name">{{item.metadata.name}}</small></span>
+                <span class="entry-text" v-else-if="section==='kinds'"><strong>{{item.kind}}</strong><small>{{item.apiVersion}}<template v-if="item.aliases?.length"> · {{item.aliases.join(', ')}}</template></small></span>
+                <span class="entry-text" v-else-if="isStatements"><strong>{{termText(item.spec?.subject)}} <span class="predicate">{{termText(item.spec?.predicate)}}</span> {{termText(item.spec?.object)}}</strong><small>{{item.metadata.namespace}} · {{item.metadata.name}}</small></span>
+                <span class="entry-text" v-else><strong>{{label(item) || item.metadata.name}}</strong><small>{{item.kind}} · {{item.apiVersion}}</small></span>
+                <i aria-hidden="true" class="ph ph-arrow-up-right row-arrow"></i>
+              </a>
+            </div>
+            <div v-else class="state"><i aria-hidden="true" class="ph ph-folder-open"></i><p>{{route.q ? 'No matching entries on this page.' : 'This collection has no entries on this page.'}}</p><button v-if="route.q" class="quiet" @click="clearFind">Clear search</button></div>
+            <nav v-if="offset || hasNext" class="paging" aria-label="Collection pages">
+              <a v-if="offset" class="quiet" :href="href({offset:Math.max(0,offset-(section==='namespaces'?48:30)),ref:null,tab:null})"><i aria-hidden="true" class="ph ph-arrow-left"></i>Previous page</a>
+              <a v-if="hasNext" class="quiet" :href="href({offset:page.next,ref:null,tab:null})">Next page<i aria-hidden="true" class="ph ph-arrow-right"></i></a>
+            </nav>
+          </template>
+        </section>
+        <aside v-if="selected && profile" ref="inspectorRoot" tabindex="-1" class="inspector-pane" aria-label="Resource inspector">
+          <header class="inspector-top"><span><i aria-hidden="true" class="ph ph-sidebar-simple"></i>Resource inspector</span><a :href="href({ref:null,tab:null})" class="icon-btn" aria-label="Close inspector"><i aria-hidden="true" class="ph ph-x"></i></a></header>
+          <resource-inspector :key="route.profile+'|'+epoch" :resource="selected" :graph-scope="graph" :reader="reader" :initial-tab="route.tab || 'overview'" @open="openRef" @graph="openGraph" @tab="selectTab"></resource-inspector>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <dialog ref="modal" @cancel.prevent="closeDialog" aria-labelledby="dialog-title">
+    <div class="modal-head"><h2 id="dialog-title">{{dialog==='login'?'Sign in':dialog==='connection'?'Connection':'Appearance'}}</h2><button class="icon-btn" aria-label="Close dialog" @click="closeDialog"><i aria-hidden="true" class="ph ph-x"></i></button></div>
+    <form v-if="dialog==='login'" @submit.prevent="finishPrompt({username,password})">
+      <p>{{profile?.name}} requires Basic authentication.<template v-if="prompt?.realm"> Realm · {{prompt.realm}}</template></p>
+      <p v-if="prompt?.rejected" class="error" role="alert">Credentials were rejected. Try again.</p>
+      <label>Username<input ref="firstInput" v-model="username" autocomplete="username" required></label>
+      <label>Password<input type="password" v-model="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+    <div v-if="dialog==='connection'">
+      <label>Endpoint<select :value="route.profile" @change="setProfile($event.target.value)"><option v-if="!profile" :value="route.profile">Unknown profile</option><option v-for="(p,id) in profiles" :key="id" :value="id">{{p.name}}</option></select></label>
+      <p class="address">{{profile?.base}}</p><button v-if="signedIn" class="quiet" @click="logout">Sign out</button>
+    </div>
+    <div v-if="dialog==='appearance'">
+      <label>Theme<select v-model="appearance.theme"><option value="ink">Ink &amp; Paper</option><option value="crisp">Crisp &amp; Clear</option></select></label>
+      <label>Color mode<select v-model="appearance.mode"><option value="system">Use system setting</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    </div>
+  </dialog>
+</div>
+<script type="module" src="./js/main.js"></script>
+</body></html>
