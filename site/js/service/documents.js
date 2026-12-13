@@ -60,11 +60,15 @@ export function documentFormat(contentType, name) {
   if (/^(text\/markdown|text\/x-markdown)$/.test(mime)) return 'markdown'
   if (mime === 'text/html') return 'html'
   if (mime === 'application/json' || mime.endsWith('+json')) return 'json'
+  if (/^(application|text)\/(x-)?yaml$/.test(mime)) return 'yaml'
+  if (mime === 'application/xml' || mime === 'text/xml' || mime.endsWith('+xml')) return 'xml'
   if (!mime || ['text/plain', 'application/octet-stream'].includes(mime)) {
     if (/\.(md|mdown|markdown)$/i.test(name)) return 'markdown'
     if (/\.html?$/i.test(name)) return 'html'
     if (/\.json$/i.test(name)) return 'json'
-    if (/\.(txt|log|csv|ttl|ya?ml)$/i.test(name)) return 'text'
+    if (/\.(ya?ml)$/i.test(name)) return 'yaml'
+    if (/\.xml$/i.test(name)) return 'xml'
+    if (/\.(txt|log|csv|ttl)$/i.test(name)) return 'text'
   }
   return mime.startsWith('text/') ? 'text' : 'binary'
 }

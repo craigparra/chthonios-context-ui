@@ -50,6 +50,21 @@ test('formatted Markdown opens a source-relative document and retains language m
   expect((await page.evaluate(() => window.openedRef)).name).toBe('run.txt')
 })
 
+test('plain text, JSON, YAML and XML render as code with pretty formatting where supported', async ({page}) => {
+  const json = '{"name":"Example","enabled":true,"items":[1,2]}'
+  await mount(page,'payload.json','text/plain',json)
+  await expect(page.locator('pre code.language-json')).toHaveText(JSON.stringify(JSON.parse(json),null,2))
+
+  await mount(page,'settings.yml','text/plain','user:\n  name: Ada\n  active: true\nitems:\n- one\n- two\n')
+  await expect(page.locator('pre code.language-yaml')).toContainText('  - one')
+
+  await mount(page,'feed.xml','application/octet-stream','<root><item id="1">one</item><item id="2">two</item></root>')
+  await expect(page.locator('pre code.language-xml')).toContainText('<root>\n  <item id="1">one</item>')
+
+  await mount(page,'notes.txt','text/plain','Line one\nLine two')
+  await expect(page.locator('pre code.language-text')).toHaveText('Line one\nLine two')
+})
+
 test('published graph JSON drives the trusted renderer', async ({page}) => {
   const ref = {kind:'Concept',namespace:'terms',apiVersion:'skos.chthonios.org/v1',name:'entry'}
   const payload = { view: { ref, title:'Vocabulary view' }, statements:[{s:ref,p:'notes',o:'An example',ns:'acme',n:'entry-note'}] }
@@ -66,7 +81,7 @@ test('comparison records retain old and new evidence, review state and original 
   await expect(page.getByRole('heading',{name:'Comparison record'})).toBeVisible()
   for (const value of ['pending','Prior wording','Amended wording','Confirm source scope']) await expect(page.getByText(value,{exact:true})).toBeVisible()
   await page.getByText('Original document',{exact:true}).click()
-  await expect(page.locator('pre')).toHaveText(json)
+  await expect(page.locator('pre code.language-json')).toHaveText(JSON.stringify(JSON.parse(json),null,2))
 })
 
 test('inspector follows relationship pages, retained revisions, and graph history', async ({page}) => {

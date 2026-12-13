@@ -45,14 +45,25 @@ export default {
   name: 'ContextGraph',
   props: {
     statements: { type: Array, required: true },
-    selected: { type: Object, default: null }
+    selected: { type: Object, default: null },
+    fullGraph: { type: Boolean, default: false },
+    initialFilter: { type: String, default: '' }
   },
   emits: ['open'],
   setup(props, { emit }) {
     const container = ref(null);
     const showLiterals = ref(true);
+    const filter = ref(props.initialFilter);
     const indexOpen = ref(false);
-    const model = computed(() => buildGraph(props.statements, showLiterals.value));
+    const filteredStatements = computed(() => {
+      const query = filter.value.trim().toLowerCase();
+      if (!query) return props.statements;
+      return props.statements.filter(statement => [
+        statement.metadata?.name, termText(statement.spec?.subject), termText(statement.spec?.predicate),
+        termText(statement.spec?.object), termText(statement.spec?.context)
+      ].filter(Boolean).join(' ').toLowerCase().includes(query));
+    });
+    const model = computed(() => buildGraph(filteredStatements.value, showLiterals.value));
     const selectedKey = computed(() => props.selected && graphKey(props.selected));
     const selectedClaim = computed(() => model.value.claims.get(selectedKey.value));
     const about = computed(() => model.value.related.get(selectedKey.value) || []);
@@ -125,6 +136,7 @@ export default {
     });
 
     watch(model, draw, { flush: 'post' });
+    watch(() => props.initialFilter, value => { filter.value = value; });
     watch(selectedKey, updateSelection);
     onBeforeUnmount(() => {
       resizeObserver?.disconnect();
@@ -136,18 +148,22 @@ export default {
 
     return {
       container, model, selectedKey, about, selectedClaim, resourceEntries,
-      showLiterals, indexOpen, fit, termText, graphKey
+      showLiterals, filter, filteredStatements, indexOpen, fit, termText, graphKey
     };
   },
   template: `
     <section class="context-graph" aria-label="Statement graph" style="min-width:0">
       <div class="graph-controls" style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap">
+        <label class="graph-filter">Filter {{ fullGraph ? 'full graph' : 'loaded Statements' }}
+          <input type="search" v-model="filter" placeholder="Find by name, subject, predicate or object" aria-label="Filter graph Statements">
+        </label>
+        <span class="graph-filter-count" aria-live="polite">{{filteredStatements.length}} of {{statements.length}} Statements</span>
         <label><input type="checkbox" v-model="showLiterals"> Show literals</label>
         <button type="button" @click="fit" :disabled="!model.elements.length">Fit graph</button>
       </div>
       <div ref="container" class="graph-canvas" aria-hidden="true"
            :style="{height: model.elements.length ? 'clamp(16rem, 52vh, 34rem)' : '1px', width:'100%'}"></div>
-      <p v-if="!model.elements.length">No visible graph elements.</p>
+      <p v-if="!model.elements.length" class="graph-empty">{{filter ? 'No Statements match this filter.' : 'No visible graph elements.'}}</p>
       <div v-if="about.length">
         <strong>Statements about {{ selectedClaim?.ref.name }}</strong>
         <ul>
