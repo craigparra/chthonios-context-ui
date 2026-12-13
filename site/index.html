@@ -8,6 +8,7 @@
   <link rel="icon" href="./icon.svg">
   <link rel="stylesheet" href="./vendor/icons.css">
   <link rel="stylesheet" href="./css/main.css">
+  <link rel="stylesheet" href="./css/discover.css">
   <link rel="stylesheet" href="./css/inspector.css">
   <script type="importmap">
   {"imports":{"vue":"./vendor/vue.js","cytoscape":"./vendor/cytoscape.js","marked":"./vendor/marked.js","dompurify":"./vendor/purify.js","@alt-javascript/boot-vue":"./vendor/alt-javascript-boot-vue-esm.js","@alt-javascript/cdi":"./vendor/alt-javascript-cdi-esm.js"}}
@@ -20,7 +21,7 @@
   <a class="skip" href="#workspace" @click.prevent="$refs.listRoot?.focus()">Skip to workspace</a>
   <header class="mast">
     <button class="icon-btn mobile" aria-label="Toggle navigation" :aria-expanded="menu" @click="menu=!menu"><i aria-hidden="true" class="ph ph-list"></i></button>
-    <a class="brand" :href="sectionHref('namespaces','')"><img src="./icon.svg" alt=""><span>Chthonios</span></a>
+    <a class="brand" :href="sectionHref('discover','')"><img src="./icon.svg" alt=""><span>Chthonios</span></a>
     <span class="brand-divider"></span><span class="product">Context reader</span>
     <button class="endpoint" @click="dialog='connection'"><i aria-hidden="true" class="ph ph-plugs-connected"></i>{{profile?.name || 'Choose endpoint'}}<i aria-hidden="true" class="ph ph-caret-down"></i></button>
   </header>
@@ -48,7 +49,7 @@
     </aside>
     <main id="workspace" tabindex="-1" ref="listRoot">
       <div class="breadcrumb">
-        <a :href="sectionHref('namespaces','')"><i aria-hidden="true" class="ph ph-books"></i>Library</a>
+        <a :href="sectionHref('discover','')"><i aria-hidden="true" class="ph ph-books"></i>Library</a>
         <template v-if="ns"><i aria-hidden="true" class="ph ph-caret-right"></i><a :href="sectionHref('overview')">{{ns}}</a></template>
         <i aria-hidden="true" class="ph ph-caret-right"></i><span>{{graph ? 'Named graph' : section==='overview' ? 'Overview' : title}}</span>
       </div>
@@ -64,7 +65,7 @@
       <namespace-overview v-if="section==='overview' && ns && profile" :key="route.profile+'|'+epoch" :reader="reader" :profile="route.profile" :namespace="ns"></namespace-overview>
       <div v-else class="reading-layout" :class="{inspecting:selected && profile}">
         <section class="collection" :aria-label="title">
-          <div class="toolbar">
+          <div v-if="section!=='discover'" class="toolbar">
             <form role="search" class="search" @submit.prevent="find"><i aria-hidden="true" class="ph ph-magnifying-glass"></i>
               <input ref="searchInput" type="search" :placeholder="section==='namespaces' ? 'Find a namespace…' : 'Search '+title.toLowerCase()+'…'" aria-label="Search collection" v-model="search">
               <button type="submit" class="search-submit" aria-label="Run search"><i aria-hidden="true" class="ph ph-arrow-elbow-down-left"></i></button>
@@ -78,9 +79,10 @@
             </select>
             <div class="switch" v-if="isStatements"><a :class="{active:route.view!=='graph'}" :href="href({view:null})"><i aria-hidden="true" class="ph ph-list-bullets"></i>List</a><a :class="{active:route.view==='graph'}" :href="href({view:'graph'})"><i aria-hidden="true" class="ph ph-graph"></i>Graph</a></div>
           </div>
-          <p v-if="route.q" class="filter-note">Results for “{{route.q}}” <button @click="clearFind">Clear search</button></p>
+          <p v-if="section!=='discover' && route.q" class="filter-note">Results for “{{route.q}}” <button @click="clearFind">Clear search</button></p>
           <p v-if="pending" class="state" role="status">Loading {{title.toLowerCase()}}…</p>
           <div v-else-if="failure" class="state" role="alert"><i aria-hidden="true" class="ph ph-warning-circle"></i><p>{{failure}}</p><button class="quiet" @click="refresh">Retry</button> <button class="quiet" @click="dialog='connection'">Connection</button></div>
+          <discover v-else-if="section==='discover'" :discovery="page.discovery" :profile="route.profile" :selected="route.ref" @open="openRef"></discover>
           <template v-else>
             <div class="result-summary"><span>{{section==='namespaces' ? 'Namespace directory' : section==='kinds' ? 'Kind directory' : isStatements ? 'Statement collection' : title}}</span>
               <span v-if="page.sourceOffset!=null" aria-live="polite">{{rows.length}} {{rows.length===1 ? 'match' : 'matches'}} shown</span><span v-else aria-live="polite">{{rows.length ? offset+1+'–'+(offset+rows.length) : '0'}}<template v-if="page.count!=null"> of {{page.count}}</template><template v-else-if="hasNext"> · more available</template></span>

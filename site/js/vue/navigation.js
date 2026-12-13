@@ -2,7 +2,7 @@ import { defaultProfile } from '../config/config.js';
 
 export function readRoute() {
   const values = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
-  return { ...values, profile: values.profile || defaultProfile, section: values.section || 'namespaces' };
+  return { ...values, profile: values.profile || defaultProfile, section: values.section || 'discover' };
 }
 
 export function routeHref(values) {

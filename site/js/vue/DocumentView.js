@@ -3,7 +3,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import Graph from './Graph.js'
 import ResourceValue from './ResourceValue.js'
-import { documentLink, documentFormat, publishedGraph, recordType, readableField } from '../service/documents.js'
+import { documentLink, documentFormat, publishedGraph, recordType, readableField, splitFrontMatter } from '../service/documents.js'
 
 const allowedTags = ['p', 'br', 'hr', 'strong', 'em', 'b', 'i', 'u', 'del', 's', 'mark', 'small',
   'sup', 'sub', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'blockquote',
@@ -17,8 +17,8 @@ function inertTemplate(source) {
   return template
 }
 
-const Preview = {
-  props: ['html', 'sourceURL', 'endpoint'],
+export const Preview = {
+  props: ['html', 'sourceURL', 'endpoint', 'embedded'],
   emits: ['open'],
   setup(props, { emit }) {
     const host = ref(null)
@@ -43,12 +43,15 @@ const Preview = {
         }
         const style = document.createElement('style')
         style.textContent = ':host{display:block;overflow:auto;overflow-wrap:anywhere;line-height:1.65;color:inherit} :first-child{margin-top:0} h1,h2,h3{line-height:1.2;color:inherit} pre{white-space:pre-wrap} table{border-collapse:collapse} th,td{border:1px solid var(--border,#999);padding:.4em .6em;text-align:start} blockquote{margin:1em 0;padding-inline-start:1em;border-inline-start:3px solid var(--accent,#947743)} button{appearance:none;background:transparent;color:var(--accent,#566648);border:0;padding:0;text-align:start;font:inherit;text-decoration:underline;cursor:pointer} button:focus-visible{outline:2px solid currentColor}'
+        if (props.embedded) {
+          style.textContent += 'h1,h2{font:400 1.6rem/1.25 var(--display);letter-spacing:-.03em;margin:1em 0 .4em} p{margin:.5em 0;text-wrap:pretty} style + *{margin-top:0} :last-child{margin-bottom:0} button{text-underline-offset:.16em}'
+        }
         shadow.replaceChildren(style, body)
       }, { immediate: true })
     })
     return { host }
   },
-  template: '<div ref="host" class="ins-preview" role="region" aria-label="Document preview"></div>'
+  template: '<div ref="host"></div>'
 }
 
 export default {
@@ -60,7 +63,8 @@ export default {
     const graph = shallowRef(null), parsed = shallowRef(null), limit = ref(80)
     const format = computed(() => documentFormat(mime.value, props.resource.name))
     const sourceURL = computed(() => props.reader.documentURL(props.resource))
-    const html = computed(() => format.value === 'markdown' ? marked.parse(text.value) : text.value)
+    const markdown = computed(() => splitFrontMatter(text.value))
+    const html = computed(() => format.value === 'markdown' ? marked.parse(markdown.value.body) : text.value)
     const type = computed(() => recordType(parsed.value, props.resource.name))
     const prior = computed(() => {
       const previous = parsed.value?.previous
@@ -102,7 +106,7 @@ export default {
         if (!controller.signal.aborted) error.value = err.message
       } finally { if (!controller.signal.aborted) busy.value = false }
     }, { immediate: true })
-    return { text, download, error, busy, format, sourceURL, html, graph, parsed, limit, type, prior, readableField }
+    return { text, download, error, busy, format, sourceURL, html, markdown, graph, parsed, limit, type, prior, readableField }
   },
   template: `
     <section class="ins-document">
@@ -114,7 +118,10 @@ export default {
         <template v-if="graph"><p>{{ Math.min(limit, graph.statements.length) }} of {{ graph.statements.length }} published Statements</p>
           <Graph :statements="graph.statements.slice(0,limit)" @open="$emit('open',$event)" />
           <button v-if="limit < graph.statements.length" @click="limit += 80">Show more Statements</button></template>
-        <Preview v-else-if="format === 'html' || format === 'markdown'" :html="html" :sourceURL="sourceURL" :endpoint="reader.base" @open="$emit('open',$event)" />
+        <template v-else-if="format === 'html' || format === 'markdown'">
+          <details v-if="format === 'markdown' && markdown.metadata"><summary>Document metadata</summary><pre>{{ markdown.metadata }}</pre></details>
+          <Preview class="ins-preview" role="region" aria-label="Document preview" :html="html" :sourceURL="sourceURL" :endpoint="reader.base" @open="$emit('open',$event)" />
+        </template>
         <template v-else-if="type"><div v-for="(value,key) in parsed" :key="key" class="ins-record-field">
           <h4>{{ readableField(key) }}</h4><ResourceValue :value="key === 'previous' && prior ? prior : value" @open="$emit('open',$event)" />
         </div><details><summary>Original document</summary><pre>{{ text }}</pre></details></template>

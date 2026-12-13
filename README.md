@@ -1,6 +1,6 @@
 # Chthonios Context UI
 
-A read-only graph reader for the Chthonios IAC API. Open a namespace to see its named graphs, concept schemes, source documents and Statements. Select a claim in either the list or graph to inspect its terms, evidence and curation status. Open **Session activity** on a named graph to read workflow outcomes and their saved transcripts.
+A read-only graph reader for the Chthonios IAC API. Start with **Discover** to find a corpus by topic, or choose **Namespaces** for the full directory. Open a namespace to see its named graphs, concept schemes, source documents and Statements. Select a claim in either the list or graph to inspect its terms, evidence and curation status. Open **Session activity** on a named graph to read workflow outcomes and their saved transcripts.
 
 ## Run locally
 
@@ -20,6 +20,12 @@ Run `npm ci && npm run build` and serve the contents of `site/` from any static 
 Edit [the profile configuration](site/js/config/config.js) to set deployment names, IAC mount URLs and the default selection. The primary profile uses same-origin `/iac`. Keep profile IDs stable because shared links refer to them. For cross-origin deployment the endpoint and gateway must allow the SPA origin, permit the Authorization header, and expose WWW-Authenticate to the browser. Use HTTPS when sending remote Basic credentials.
 
 The first request is anonymous. A Basic challenge opens a sign-in dialog and resumes the read. Credentials stay in memory until sign-out, profile change or reload. A forbidden resource shows its access error in the current view. Entra sign-in is outside the first release.
+
+## Discovering a corpus
+
+Discover reads the selected server’s `context/DISCOVER.md` on entry and on **Refresh**. People and agents use this map to choose a corpus. The ingest workflow updates it when it indexes a corpus. The context loader maintains the separate vocabulary reference in `context/index.md`.
+
+Filter the map by topic or namespace. **Read index** opens the linked document in the inspector. Select a namespace name to explore its graphs, claims and sources. Other sections of the map appear as rendered Markdown, including links to documents on the same endpoint. If the server has no map yet, **Namespaces** remains available.
 
 ## Reading a graph
 

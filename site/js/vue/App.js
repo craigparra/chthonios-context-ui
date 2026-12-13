@@ -1,4 +1,6 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import Discover from './Discover.js';
+import { readDiscovery } from '../service/discovery.js';
 import Graph from './Graph.js';
 import NamespaceOverview from './NamespaceOverview.js';
 import Inspector from './Inspector.js';
@@ -9,6 +11,7 @@ import { appearance } from './preferences.js';
 import { vocabularyNames } from './vocabularies.js';
 
 const sections = {
+  discover: ['Discover', 'compass'],
   overview: ['Overview', 'house'],
   namespaces: ['Namespaces', 'squares-four'],
   resources: ['Resources', 'stack'],
@@ -19,12 +22,13 @@ const sections = {
   kinds: ['Resource kinds', 'shapes'],
   kind: ['Resources', 'stack'],
 };
-const globalSections = ['namespaces', 'schemes', 'documents', 'kinds'];
+const globalSections = ['discover', 'namespaces', 'schemes', 'documents', 'kinds'];
 const scopedSections = ['overview', 'graphs', 'statements', 'schemes', 'documents', 'resources', 'kinds'];
 // Document types in the reference pack's curated BIBO vocabulary.
 const sourceKinds = ['Article','Book','BookSection','Chapter','Collection','Document','DocumentPart','Email','Excerpt','LegalDocument','Letter','Manual','Note','Patent','Quote','Report','Series','Slide','Slideshow','Specification','Standard','Webpage','Website'];
 const globalKinds = { schemes: ['skos.chthonios.org/v1', 'ConceptScheme'], documents: [CORE, 'Document'] };
 const intro = {
+  discover: 'Open a corpus index to see its sources and the questions it can answer.',
   namespaces: 'Open a namespace to explore its graphs, vocabulary and source documents.',
   resources: 'Browse the resources held in this namespace.',
   graphs: 'Explore the claims, sources and activity of a named graph.',
@@ -35,7 +39,7 @@ const intro = {
 };
 
 export default {
-  components: { NamespaceOverview, GraphView: Graph, ResourceInspector: Inspector },
+  components: { Discover, NamespaceOverview, GraphView: Graph, ResourceInspector: Inspector },
   setup() {
     const client = inject('client'), auth = inject('auth'), reader = inject('reader');
     reader.client = client;
@@ -124,6 +128,11 @@ export default {
           lastProfile = r.profile;
         }
         const opts = {offset:offset.value,limit:section.value === 'namespaces' ? 48 : 30,signal:controller.signal,query:r.q || '',queryField:r.field || 'name'};
+        if (r.section === 'discover') {
+          const discovery = await readDiscovery(reader, controller.signal);
+          if (!controller.signal.aborted) page.value = { discovery };
+          return;
+        }
         if (r.section === 'overview' && r.ns) return;
         let result;
         if (r.graph && !graph.value) throw new Error('Invalid graph reference in this link.');
@@ -168,12 +177,12 @@ export default {
     function logout() {
       request?.abort(); auth.clear(); signedIn.value = false; rows.value = [];
       dialog.value = null;
-      const home = sectionHref('namespaces','');
-      if (location.hash === home) refresh();
-      else location.hash = home;
+      location.hash = sectionHref('discover','');
+      syncRoute();
+      refresh();
     }
     function setProfile(id) {
-      location.hash = routeHref({profile:id,section:'namespaces'}); dialog.value = null;
+      location.hash = routeHref({profile:id,section:'discover'}); dialog.value = null;
     }
     function find() { location.hash = href({q:search.value.trim(),field:field.value,offset:null,trail:null,ref:null,tab:null}); }
     function clearFind() { search.value = ''; find(); }
@@ -189,7 +198,8 @@ export default {
         else if (selected.value) location.hash = href({ref:null, tab:null});
       }
       if (event.key === '/' && !dialog.value && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) {
-        event.preventDefault(); searchInput.value?.focus();
+        event.preventDefault();
+        (searchInput.value ?? listRoot.value.querySelector('input[type="search"]'))?.focus();
       }
     }
     onMounted(() => { window.addEventListener('hashchange', syncRoute); window.addEventListener('keydown', keys); });

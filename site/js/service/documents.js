@@ -2,7 +2,7 @@
 const contextAPI = 'context.chthonios.org/v1'
 const coreAPI = 'iac.chthonios.org/v1'
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-const segment = value => typeof value === 'string' && value.length > 0 &&
+export const segment = value => typeof value === 'string' && value.length > 0 &&
   !/[\/\\\u0000-\u001f\u007f]/.test(value) && value !== '.' && value !== '..'
 
 function validRef(value) {
@@ -79,4 +79,11 @@ export function recordType(value, name) {
 
 export function readableField(name) {
   return name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').replace(/^./, char => char.toUpperCase())
+}
+
+// OKF indexes carry YAML for other readers. Keep it available separately from the rendered prose.
+export function splitFrontMatter(text) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  if (!match || !/^\w[\w-]*:/m.test(match[1])) return { metadata: '', body: text }
+  return { metadata: match[1], body: text.slice(match[0].length) }
 }

@@ -20,7 +20,7 @@ test('challenge, correction, denial and clearing protected content', async ({pag
   await page.route('**/iac/**', async route => {
     const request = route.request(), url = new URL(request.url());
     methods.push(request.method());
-    if (url.pathname.endsWith('/Namespace')) {
+    if (url.pathname.endsWith('/Namespace') || url.pathname.endsWith('/documents/context/DISCOVER.md')) {
       attempts.push(await request.headerValue('authorization'));
       if (attempts.at(-1) !== 'Basic ' + Buffer.from('reader:pass').toString('base64')) {
         return route.fulfill({status:401,headers:{'WWW-Authenticate':'Bearer, Basic realm="Library"'}});
@@ -123,12 +123,13 @@ test('an unknown shared endpoint can be recovered from the connection dialog', a
   const endpoints = [];
   await page.route('**/iac/**', route => {
     endpoints.push(route.request().url());
-    return route.fulfill({json:listing([exampleNS])});
+    return route.fulfill({contentType:'text/markdown',body:'# A new map'});
   });
   await page.goto('/#profile=missing&section=namespaces');
   await expect(page.getByRole('alert')).toContainText('Unknown endpoint profile');
   expect(endpoints).toEqual([]);
   await page.locator('.endpoint').click();
   await page.getByRole('combobox',{name:'Endpoint'}).selectOption('primary');
-  await expect(page.locator('.entry')).toContainText('corpus');
+  await expect(page.getByRole('heading',{name:'A new map'})).toBeVisible();
+  expect(endpoints.map(url => new URL(url).pathname)).toEqual(['/iac/documents/context/DISCOVER.md']);
 });
