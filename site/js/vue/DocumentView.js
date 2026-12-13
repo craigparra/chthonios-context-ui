@@ -1,6 +1,7 @@
 import { ref, shallowRef, computed, watch, onMounted } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import * as yaml from '../../vendor/js-yaml.mjs'
 import Graph from './Graph.js'
 import ResourceValue from './ResourceValue.js'
 import { documentLink, documentFormat, publishedGraph, recordType, readableField, splitFrontMatter } from '../service/documents.js'
@@ -15,6 +16,27 @@ function inertTemplate(source) {
   const template = document.createElement('template')
   template.innerHTML = source
   return template
+}
+
+function formatXml(source) {
+  const document = new DOMParser().parseFromString(source, 'application/xml')
+  if (document.querySelector('parsererror')) return source
+  const escape = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+  const render = (node, depth = 0) => {
+    const indent = '  '.repeat(depth)
+    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue.trim()
+    if (node.nodeType === Node.COMMENT_NODE) return `${indent}<!--${node.nodeValue}-->`
+    if (node.nodeType !== Node.ELEMENT_NODE) return ''
+    const attrs = [...node.attributes].map(attr => ` ${attr.name}="${escape(attr.value)}"`).join('')
+    const children = [...node.childNodes].filter(child => child.nodeType !== Node.TEXT_NODE || child.nodeValue.trim())
+    if (!children.length) return `${indent}<${node.tagName}${attrs}/>`
+    if (children.every(child => child.nodeType === Node.TEXT_NODE)) {
+      return `${indent}<${node.tagName}${attrs}>${children.map(child => child.nodeValue).join('')}</${node.tagName}>`
+    }
+    if (children.some(child => child.nodeType === Node.TEXT_NODE)) return `${indent}${new XMLSerializer().serializeToString(node)}`
+    return `${indent}<${node.tagName}${attrs}>\n${children.map(child => render(child, depth + 1)).join('\n')}\n${indent}</${node.tagName}>`
+  }
+  return render(document.documentElement)
 }
 
 export const Preview = {
@@ -62,6 +84,14 @@ export default {
     const text = ref(''), mime = ref(''), download = ref(''), error = ref(''), busy = ref(false)
     const graph = shallowRef(null), parsed = shallowRef(null), limit = ref(80)
     const format = computed(() => documentFormat(mime.value, props.resource.name))
+    const formattedText = computed(() => {
+      try {
+        if (format.value === 'json') return JSON.stringify(JSON.parse(text.value), null, 2)
+        if (format.value === 'yaml') return yaml.dump(yaml.load(text.value))
+        if (format.value === 'xml') return formatXml(text.value)
+      } catch { /* Show malformed source verbatim. */ }
+      return text.value
+    })
     const sourceURL = computed(() => props.reader.documentURL(props.resource))
     const markdown = computed(() => splitFrontMatter(text.value))
     const html = computed(() => format.value === 'markdown' ? marked.parse(markdown.value.body) : text.value)
@@ -106,7 +136,7 @@ export default {
         if (!controller.signal.aborted) error.value = err.message
       } finally { if (!controller.signal.aborted) busy.value = false }
     }, { immediate: true })
-    return { text, download, error, busy, format, sourceURL, html, markdown, graph, parsed, limit, type, prior, readableField }
+    return { text, download, error, busy, format, formattedText, sourceURL, html, markdown, graph, parsed, limit, type, prior, readableField }
   },
   template: `
     <section class="ins-document">
@@ -124,8 +154,8 @@ export default {
         </template>
         <template v-else-if="type"><div v-for="(value,key) in parsed" :key="key" class="ins-record-field">
           <h4>{{ readableField(key) }}</h4><ResourceValue :value="key === 'previous' && prior ? prior : value" @open="$emit('open',$event)" />
-        </div><details><summary>Original document</summary><pre>{{ text }}</pre></details></template>
-        <pre v-else-if="format !== 'binary'" class="ins-original">{{ text }}</pre>
+        </div><details><summary>Original document</summary><pre><code :class="'language-' + format">{{ formattedText }}</code></pre></details></template>
+        <pre v-else-if="format !== 'binary'" class="ins-original"><code :class="'language-' + format">{{ formattedText }}</code></pre>
         <p v-else>Download this file to open it in a compatible application.</p>
       </template>
     </section>`

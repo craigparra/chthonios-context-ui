@@ -21,6 +21,7 @@ for (const name of ['boot-vue', 'boot', 'cdi', 'common', 'logger', 'config']) {
 await copy('vue', 'dist/vue.esm-browser.prod.js', 'vue.js');
 await copy('cytoscape', 'dist/cytoscape.esm.min.mjs', 'cytoscape.js');
 await copy('marked', 'lib/marked.esm.js', 'marked.js');
+await copy('js-yaml', 'dist/js-yaml.mjs', 'js-yaml.mjs');
 await copy('dompurify', 'dist/purify.es.mjs', 'purify.js');
 await copy('@phosphor-icons/web', 'src/regular/style.css', 'icons.css');
 await copy('@phosphor-icons/web', 'src/regular/Phosphor.woff2', 'Phosphor.woff2');

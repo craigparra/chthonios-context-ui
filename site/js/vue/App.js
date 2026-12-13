@@ -46,6 +46,8 @@ export default {
     const route = shallowRef(readRoute());
     const rows = shallowRef([]), page = ref({ next: null, count: null });
     const pending = ref(false), failure = ref(''), epoch = ref(0), signedIn = ref(false);
+    const fullGraph = ref(false), fullGraphOffset = ref(null), fullGraphTrail = ref(null);
+    const graphLoadProgress = ref({loaded:0, total:null});
     const search = ref(route.value.q || ''), field = ref(route.value.field || 'name');
     const dialog = ref(null), prompt = shallowRef(null), menu = ref(false);
     const username = ref(''), password = ref(''), searchInput = ref(null), modal = ref(null), firstInput = ref(null);
@@ -72,6 +74,10 @@ export default {
     const openGraph = (resource) => { location.hash = routeHref({profile:route.value.profile,ns:resource.namespace,section:'statements',graph:refKey(resource),view:'graph'}); };
     const hasNext = computed(() => page.value.next != null);
     const offset = computed(() => Math.max(0, Number(route.value.offset) || 0));
+    const pageSize = computed(() => {
+      const value = Number(route.value.limit);
+      return Number.isSafeInteger(value) && value >= 1 && value <= 1000 ? value : 30;
+    });
     const namespaceTitle = (row) => {
       const name = row.metadata.name;
       const serverLabel = label(row);
@@ -118,6 +124,8 @@ export default {
       const controller = new AbortController();
       request = controller;
       rows.value = []; page.value = {next:null,count:null}; failure.value = '';
+      fullGraph.value = false; fullGraphOffset.value = null; fullGraphTrail.value = null;
+      graphLoadProgress.value = {loaded:0, total:null};
       pending.value = true;
       const r = route.value;
       try {
@@ -127,7 +135,7 @@ export default {
           client.configure(new URL(profile.value.base, location.href).href, auth);
           lastProfile = r.profile;
         }
-        const opts = {offset:offset.value,limit:section.value === 'namespaces' ? 48 : 30,signal:controller.signal,query:r.q || '',queryField:r.field || 'name'};
+        const opts = {offset:offset.value,limit:section.value === 'namespaces' ? 48 : (r.graph && r.view === 'graph' ? pageSize.value : 30),signal:controller.signal,query:r.q || '',queryField:r.field || 'name'};
         if (r.section === 'discover') {
           const discovery = await readDiscovery(reader, controller.signal);
           if (!controller.signal.aborted) page.value = { discovery };
@@ -151,7 +159,44 @@ export default {
         if (!controller.signal.aborted) { pending.value = false; signedIn.value = auth.authenticated; }
       }
     }
-    const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','q','field','offset','doctype'].map(k=>route.value[k])));
+    async function loadFullGraph() {
+      if (!graph.value || pending.value) return;
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      pending.value = true; failure.value = ''; rows.value = []; page.value = {next:null,count:null};
+      fullGraphOffset.value = offset.value;
+      fullGraphTrail.value = route.value.trail || null;
+      graphLoadProgress.value = {loaded:0, total:null};
+      let cursor = 0;
+      const items = [];
+      try {
+        do {
+          const result = await reader.graphStatements(graph.value, {offset:cursor, limit:1000, signal:controller.signal});
+          if (!result.items.length && result.next != null) throw new Error('The graph endpoint returned an empty page while more Statements were available.');
+          items.push(...result.items);
+          cursor = result.next;
+          graphLoadProgress.value = {loaded:items.length, total:result.count};
+        } while (cursor != null && !controller.signal.aborted);
+        if (!controller.signal.aborted) {
+          rows.value = items;
+          page.value = {next:null,count:items.length};
+          fullGraph.value = true;
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) failure.value = error.message || String(error);
+      } finally {
+        if (!controller.signal.aborted) { pending.value = false; signedIn.value = auth.authenticated; }
+      }
+    }
+    function setPageSize(value) {
+      const limit = Math.min(1000, Math.max(1, Number(value) || 30));
+      location.hash = href({limit,offset:null,trail:null,ref:null,tab:null});
+    }
+    function showCurrentPage() {
+      location.hash = href({offset:fullGraphOffset.value || null,trail:fullGraphTrail.value,ref:null,tab:null});
+    }
+    const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','q','field','offset','limit','doctype'].map(k=>route.value[k])));
     watch([scope,epoch], load, {immediate:true});
     watch([graphKey, profile, epoch], async (_, __, cleanup) => {
       graphTitle.value = '';
@@ -205,8 +250,8 @@ export default {
     onMounted(() => { window.addEventListener('hashchange', syncRoute); window.addEventListener('keydown', keys); });
     onBeforeUnmount(() => {request?.abort(); auth.clear(); window.removeEventListener('hashchange',syncRoute);window.removeEventListener('keydown',keys);});
     return {route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
-      rows,page,pending,failure,epoch,signedIn,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
-      href,selectTab,sectionHref,rowHref,sourceKinds,documentType,nextHref,previousHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,
+      rows,page,pending,failure,epoch,signedIn,fullGraph,pageSize,graphLoadProgress,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
+      href,selectTab,sectionHref,rowHref,sourceKinds,documentType,nextHref,previousHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,loadFullGraph,setPageSize,showCurrentPage,
       namespaceTitle,refKey,refOf,label,termText};
   },
 };

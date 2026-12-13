@@ -46,6 +46,7 @@ main{min-width:0;padding:29px clamp(20px,4vw,64px) 50px;outline:none}
 .search:focus-within{outline:2px solid var(--teal)}.search input{flex:1;min-width:0;outline:none;border:0;padding:8px 0;background:none}
 .search-submit{font-size:13px;display:flex;border:1px solid var(--border);padding:3px 5px;border-radius:3px}
 .switch{display:flex;background:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:2px;gap:2px;margin-left:auto}
+.graph-page-size{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}.graph-page-size select{padding:.35em .5em}
 .switch a{color:var(--muted);font-size:14px;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:4px}.switch .active{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px #0002}
 .result-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:26px 0 10px;color:var(--muted);font-size:13px}
 .entries{border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface)}
@@ -80,5 +81,6 @@ dialog label{display:grid;gap:4px;font-size:14px;font-weight:600;margin:12px 0}d
 .card-count{margin-left:auto;color:var(--muted);font-size:14px}.view-all{font-weight:600;font-size:14px;margin-top:auto;text-decoration:none;padding-top:8px}
 .context-graph{border:1px solid var(--border);border-radius:8px;background:var(--surface);overflow:hidden}.graph-controls,.graph-index{padding:9px 12px;background:var(--subtle);font-size:14px}
 .graph-controls{border-bottom:1px solid var(--border)}.graph-controls button,.graph-index button{color:var(--accent);text-decoration:underline}
+.graph-controls .graph-filter{display:flex;align-items:center;gap:7px;flex:1 1 280px;font-weight:600}.graph-filter input{min-width:150px;flex:1}.graph-filter-count{font-size:12px;color:var(--muted);white-space:nowrap}.graph-empty{padding:14px;color:var(--muted)}
 .graph-canvas{background-image:radial-gradient(var(--border) 1px,transparent 1px);background-size:18px 18px}.graph-index summary{cursor:pointer}
 @media(max-width:730px){.overview-grid{grid-template-columns:1fr}}
