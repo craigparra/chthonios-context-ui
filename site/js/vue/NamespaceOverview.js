@@ -18,7 +18,11 @@ export default {
       cleanup(() => controller.abort());
       groups.value = sections.map(([section,title,icon]) => ({section,title,icon,pending:true,items:[]}));
       for (const group of groups.value) {
-        props.reader.collection(props.namespace, group.section, {limit:3,signal:controller.signal})
+        const read = group.section === 'graphs' ?
+          props.reader.corpora(props.namespace, controller.signal).then(found =>
+            ({items:found.slice(0,3).map(corpus => corpus.resource), count:found.length})) :
+          props.reader.collection(props.namespace, group.section, {limit:3,signal:controller.signal});
+        read
           .then(page => update({...page,pending:false}))
           .catch(error => update({error:error.message,pending:false}));
         function update(fields) {

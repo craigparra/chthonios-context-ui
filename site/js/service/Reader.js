@@ -6,6 +6,7 @@ const BIBO = 'bibo.chthonios.org/v1';
 const PARENT = 'iac.chthonios.org/parent-resource';
 const PAGE_SIZE = 40;
 const HAS_PART = 'rdf.chthonios.org/v1/dcterms/Property/hasPart';
+const PART_LIMIT = 50;
 const SEARCH_FIELDS = new Set(['name', 'subject', 'predicate', 'object', 'context']);
 
 function segment(value) {
@@ -78,6 +79,29 @@ async function digest(bytes) {
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// A graph belongs to the graph its dcterms.isPartOf names, when that graph is in the same list.
+export function groupGraphs(resources) {
+  const graphs = new Map(resources.map(resource => [refKey(resource), resource]));
+  const parents = new Map();
+  for (const [key, resource] of graphs) {
+    const parent = [resource.spec?.dcterms?.isPartOf].flat().map(refKey).find(value => value !== key && graphs.has(value));
+    if (parent) parents.set(key, parent);
+  }
+  const children = new Map();
+  const roots = [];
+  for (const key of graphs.keys()) {
+    const seen = new Set([key]);
+    let top = key;
+    while (parents.has(top) && !seen.has(parents.get(top))) seen.add(top = parents.get(top));
+    // Graphs that name each other as parent have no top, so each stands alone.
+    if (top === key || parents.has(top)) roots.push(key);
+    else children.set(parents.get(key), [...(children.get(parents.get(key)) ?? []), key]);
+  }
+  const under = (key, within) => (children.get(key) ?? []).flatMap(child =>
+    [{resource: graphs.get(child), within}, ...under(child, graphs.get(child))]);
+  return roots.map(key => ({resource: graphs.get(key), topics: under(key, null)}));
+}
+
 function isDocument(ref) {
   return isRef(ref) && ref.kind === 'Document' && ref.apiVersion === CORE;
 }
@@ -121,6 +145,11 @@ export class Reader {
       default:
         throw new Error('Unknown namespace collection.');
     }
+  }
+
+  // Every corpus in a namespace: its main graph, and the topic graphs that are part of it.
+  async corpora(namespace, signal) {
+    return groupGraphs(await allPages(offset => this.collection(namespace, 'graphs', {offset, limit: 200, signal})));
   }
 
   async namespaceResources(namespace, options = {}) {
@@ -237,8 +266,12 @@ export class Reader {
     return this.client.get(resourcePath(ref), {apiVersion: ref.apiVersion}, signal);
   }
 
-  graphStatements(ref, options = {}) {
-    return this.kind(null, CONTEXT, 'Statement', {...options, where: ['context = ' + refKey(ref), ...(options.where ?? [])]});
+  // One graph, or several read as one.
+  graphStatements(graphs, options = {}) {
+    const keys = [graphs].flat().map(refKey);
+    if (keys.length > PART_LIMIT) throw new Error('This corpus has too many topics to show together. Choose a topic.');
+    const context = keys.length === 1 ? 'context = ' + keys[0] : 'context in (' + keys.join(',') + ')';
+    return this.kind(null, CONTEXT, 'Statement', {...options, where: [context, ...(options.where ?? [])]});
   }
 
   relations(ref, direction, options = {}) {
