@@ -40,6 +40,10 @@ main{min-width:0;padding:29px clamp(20px,4vw,64px) 50px;outline:none}
 .primary{background:var(--accent);color:var(--surface);padding:8px 18px;font-weight:600}.quiet:hover,.icon-btn:hover{background:var(--subtle)}
 .icon-btn{width:34px;height:34px;color:var(--ink)}
 .graph-links{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.topics{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px;max-height:9.5em;overflow-y:auto}
+.topics a{border:1px solid var(--border);border-radius:99px;background:var(--surface);color:var(--ink);padding:4px 12px;font-size:14px;text-decoration:none}
+.topics a:hover{background:var(--subtle)}.topics a[aria-current]{background:var(--tint);border-color:var(--accent);font-weight:600}.topics small{color:var(--muted);font-weight:400}
+.topics a:focus-visible{outline-offset:-3px}
 .reading-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}.reading-layout.inspecting{grid-template-columns:minmax(180px,.82fr) minmax(0,1.18fr)}
 .collection,.inspector-pane{min-width:0}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .search{background:var(--surface);border:1px solid var(--border);padding:0 10px;display:flex;align-items:center;gap:8px;border-radius:6px;max-width:100%;width:min(100%,370px);flex:1 1 180px;color:var(--muted)}

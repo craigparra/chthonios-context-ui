@@ -31,7 +31,7 @@ const intro = {
   discover: 'Open a corpus index to see its sources and the questions it can answer.',
   namespaces: 'Open a namespace to explore its graphs, vocabulary and source documents.',
   resources: 'Browse the resources held in this namespace.',
-  graphs: 'Explore the claims, sources and activity of a named graph.',
+  graphs: 'Open a corpus to see all its claims, then narrow them by topic.',
   schemes: 'Follow concepts, their relationships and the schemes that organize them.',
   statements: 'Follow a claim from its subject and predicate to its object and evidence.',
   documents: 'Read source material, published graph views and agent transcripts.',
@@ -58,6 +58,19 @@ export default {
     const graphKey = computed(() => route.value.graph);
     const graph = computed(() => parseKey(graphKey.value));
     const graphTitle = ref('');
+    const corpora = shallowRef([]), corpusWarning = ref('');
+    // The corpus holding the open graph. Opening its main graph reads every topic too.
+    const corpus = computed(() => graphKey.value ? corpora.value.find(({resource, topics}) =>
+      [resource, ...topics.map(topic => topic.resource)].some(item => refKey(item) === graphKey.value)) : null);
+    const graphScope = computed(() => corpus.value && refKey(corpus.value.resource) === graphKey.value ?
+      [graph.value, ...corpus.value.topics.map(topic => refOf(topic.resource))] : graph.value);
+    const graphHref = resource => routeHref({profile:route.value.profile, ns:resource.metadata.namespace, section:'statements',
+      graph:refKey(resource), view:route.value.graph ? route.value.view : 'graph'});
+    function topicLabel(item) {
+      const key = refKey(item.spec?.context);
+      const topic = corpus.value?.topics.find(({resource}) => refKey(resource) === key);
+      return topic ? label(topic.resource) : '';
+    }
     const selectedKey = computed(() => route.value.ref);
     const selected = computed(() => parseKey(selectedKey.value));
     const profile = computed(() => Object.hasOwn(profiles, route.value.profile) ? profiles[route.value.profile] : null);
@@ -123,7 +136,7 @@ export default {
       request?.abort();
       const controller = new AbortController();
       request = controller;
-      rows.value = []; page.value = {next:null,count:null}; failure.value = '';
+      rows.value = []; page.value = {next:null,count:null}; failure.value = ''; corpusWarning.value = '';
       fullGraph.value = false; fullGraphOffset.value = null; fullGraphTrail.value = null;
       graphLoadProgress.value = {loaded:0, total:null};
       pending.value = true;
@@ -144,7 +157,27 @@ export default {
         if (r.section === 'overview' && r.ns) return;
         let result;
         if (r.graph && !graph.value) throw new Error('Invalid graph reference in this link.');
-        if (graph.value) result = await reader.graphStatements(graph.value,opts);
+        if (graph.value) {
+          let known = [], warning = '';
+          try { known = await reader.corpora(graph.value.namespace, controller.signal); }
+          catch (error) { warning = 'The topics of this corpus could not be read, so only this graph is shown. ' + error.message; }
+          if (controller.signal.aborted) return;
+          corpora.value = known; corpusWarning.value = warning;
+          result = await reader.graphStatements(graphScope.value,opts);
+        }
+        else if (r.section === 'graphs' && r.ns && !r.q) {
+          const found = await reader.corpora(r.ns, controller.signal);
+          if (controller.signal.aborted) return;
+          if (found.length === 1) {
+            // Replacing the address keeps Back working.
+            location.replace(graphHref(found[0].resource));
+            return;
+          }
+          const items = found.slice(opts.offset, opts.offset + opts.limit);
+          const end = opts.offset + items.length;
+          result = {items:items.map(item => item.resource), topics:new Map(items.map(item => [refKey(item.resource), item.topics.length])),
+            count:found.length, next:end < found.length ? end : null};
+        }
         else if (r.section === 'namespaces') result = await reader.namespaces(opts);
         else if (r.section === 'kinds') result = await reader.catalog({...opts,namespace:r.ns});
         else if (r.section === 'kind') result = await reader.kind(r.ns || null,r.version,r.kind,opts);
@@ -172,7 +205,7 @@ export default {
       const items = [];
       try {
         do {
-          const result = await reader.graphStatements(graph.value, {offset:cursor, limit:1000, signal:controller.signal});
+          const result = await reader.graphStatements(graphScope.value, {offset:cursor, limit:1000, signal:controller.signal});
           if (!result.items.length && result.next != null) throw new Error('The graph endpoint returned an empty page while more Statements were available.');
           items.push(...result.items);
           cursor = result.next;
@@ -250,6 +283,7 @@ export default {
     onMounted(() => { window.addEventListener('hashchange', syncRoute); window.addEventListener('keydown', keys); });
     onBeforeUnmount(() => {request?.abort(); auth.clear(); window.removeEventListener('hashchange',syncRoute);window.removeEventListener('keydown',keys);});
     return {route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
+      corpus,corpusWarning,graphHref,topicLabel,
       rows,page,pending,failure,epoch,signedIn,fullGraph,pageSize,graphLoadProgress,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
       href,selectTab,sectionHref,rowHref,sourceKinds,documentType,nextHref,previousHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,loadFullGraph,setPageSize,showCurrentPage,
       namespaceTitle,refKey,refOf,label,termText};

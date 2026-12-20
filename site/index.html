@@ -38,7 +38,7 @@
       <nav v-if="ns" aria-label="Namespace">
         <p class="rail-label">Namespace</p>
         <p class="rail-ns"><i aria-hidden="true" class="ph ph-folder-open"></i>{{ns}}</p>
-        <a v-for="s in scopedSections" :key="s" :href="sectionHref(s)" :aria-current="s===section || (section==='kind' && s==='kinds') ? 'page' : null">
+        <a v-for="s in scopedSections" :key="s" :href="sectionHref(s)" :aria-current="(graph ? s==='graphs' : s===section || (section==='kind' && s==='kinds')) ? 'page' : null">
           <i aria-hidden="true" class="ph" :class="'ph-'+sections[s][1]"></i>{{sections[s][0]}}
         </a>
       </nav>
@@ -51,7 +51,7 @@
       <div class="breadcrumb">
         <a :href="sectionHref('discover','')"><i aria-hidden="true" class="ph ph-books"></i>Library</a>
         <template v-if="ns"><i aria-hidden="true" class="ph ph-caret-right"></i><a :href="sectionHref('overview')">{{ns}}</a></template>
-        <i aria-hidden="true" class="ph ph-caret-right"></i><span>{{graph ? 'Named graph' : section==='overview' ? 'Overview' : title}}</span>
+        <i aria-hidden="true" class="ph ph-caret-right"></i><template v-if="corpus && refKey(corpus.resource)!==route.graph"><a :href="graphHref(corpus.resource)">{{label(corpus.resource)}}</a><i aria-hidden="true" class="ph ph-caret-right"></i></template><span>{{graph ? title : section==='overview' ? 'Overview' : title}}</span>
       </div>
       <header class="page-heading">
         <div><h1>{{title}}</h1><p v-if="graph">{{graph.namespace}}:{{graph.name}} · {{graph.kind}}</p><p v-else-if="section==='overview'">Namespace overview</p><p v-else-if="intro[section]">{{intro[section]}}</p><p v-else>{{route.version}}</p></div>
@@ -62,6 +62,11 @@
         <button class="quiet" @click="graphInfo('activity')"><i aria-hidden="true" class="ph ph-clock-counter-clockwise"></i>Session activity</button>
         <button class="quiet" @click="graphInfo('reconciliation')"><i aria-hidden="true" class="ph ph-git-diff"></i>Reconciliation</button>
       </div>
+      <nav class="topics" v-if="corpus?.topics.length" aria-label="Topics">
+        <a :href="graphHref(corpus.resource)" :aria-current="refKey(corpus.resource)===route.graph ? 'true' : null">Whole corpus</a>
+        <a v-for="topic in corpus.topics" :key="refKey(topic.resource)" :href="graphHref(topic.resource)" :aria-current="refKey(topic.resource)===route.graph ? 'true' : null">{{label(topic.resource)}}<small v-if="topic.within"> in {{label(topic.within)}}</small></a>
+      </nav>
+      <p v-if="graph && corpusWarning" class="filter-note" role="status">{{corpusWarning}}</p>
       <namespace-overview v-if="section==='overview' && ns && profile" :key="route.profile+'|'+epoch" :reader="reader" :profile="route.profile" :namespace="ns"></namespace-overview>
       <div v-else class="reading-layout" :class="{inspecting:selected && profile}">
         <section class="collection" :aria-label="title">
@@ -102,8 +107,8 @@
                 <span class="item-icon"><i aria-hidden="true" class="ph" :class="'ph-'+(sections[section]?.[1] || 'stack')"></i></span>
                 <span class="entry-text" v-if="section==='namespaces'"><strong>{{namespaceTitle(item)}}</strong><small v-if="namespaceTitle(item)!==item.metadata.name">{{item.metadata.name}}</small></span>
                 <span class="entry-text" v-else-if="section==='kinds'"><strong>{{item.kind}}</strong><small>{{item.apiVersion}}<template v-if="item.aliases?.length"> · {{item.aliases.join(', ')}}</template></small></span>
-                <span class="entry-text" v-else-if="isStatements"><strong>{{termText(item.spec?.subject)}} <span class="predicate">{{termText(item.spec?.predicate)}}</span> {{termText(item.spec?.object)}}</strong><small>{{item.metadata.namespace}} · {{item.metadata.name}}</small></span>
-                <span class="entry-text" v-else><strong>{{label(item) || item.metadata.name}}</strong><small>{{item.kind}} · {{item.apiVersion}}</small></span>
+                <span class="entry-text" v-else-if="isStatements"><strong>{{termText(item.spec?.subject)}} <span class="predicate">{{termText(item.spec?.predicate)}}</span> {{termText(item.spec?.object)}}</strong><small>{{topicLabel(item) || item.metadata.namespace}} · {{item.metadata.name}}</small></span>
+                <span class="entry-text" v-else><strong>{{label(item) || item.metadata.name}}</strong><small v-if="page.topics">{{page.topics.get(refKey(item)) ? page.topics.get(refKey(item))+(page.topics.get(refKey(item))===1 ? ' topic' : ' topics') : 'One graph'}}</small><small v-else>{{item.kind}} · {{item.apiVersion}}</small></span>
                 <i aria-hidden="true" class="ph ph-arrow-up-right row-arrow"></i>
               </a>
             </div>
