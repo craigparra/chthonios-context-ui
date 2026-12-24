@@ -4,7 +4,7 @@ import { readDiscovery } from '../service/discovery.js';
 import Graph from './Graph.js';
 import NamespaceOverview from './NamespaceOverview.js';
 import Inspector from './Inspector.js';
-import { profiles } from '../config/config.js';
+import { canaryNotice, profiles } from '../config/config.js';
 import { CONTEXT, CORE, refKey, refOf, parseKey, label, termText } from '../service/resources.js';
 import { readRoute, routeHref } from './navigation.js';
 import { appearance } from './preferences.js';
@@ -43,6 +43,8 @@ export default {
   setup() {
     const client = inject('client'), auth = inject('auth'), reader = inject('reader');
     reader.client = client;
+    const waking = ref(false), notice = canaryNotice(location.hostname);
+    client.onWaiting = waiting => { waking.value = waiting; };
     const route = shallowRef(readRoute());
     const rows = shallowRef([]), page = ref({ next: null, count: null });
     const pending = ref(false), failure = ref(''), epoch = ref(0), signedIn = ref(false);
@@ -282,7 +284,7 @@ export default {
     }
     onMounted(() => { window.addEventListener('hashchange', syncRoute); window.addEventListener('keydown', keys); });
     onBeforeUnmount(() => {request?.abort(); auth.clear(); window.removeEventListener('hashchange',syncRoute);window.removeEventListener('keydown',keys);});
-    return {route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
+    return {waking,notice,route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
       corpus,corpusWarning,graphHref,topicLabel,
       rows,page,pending,failure,epoch,signedIn,fullGraph,pageSize,graphLoadProgress,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
       href,selectTab,sectionHref,rowHref,sourceKinds,documentType,nextHref,previousHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,loadFullGraph,setPageSize,showCurrentPage,

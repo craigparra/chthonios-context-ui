@@ -212,3 +212,56 @@ test('loopback development permits sign-in and authenticated redirects never rea
     await assert.rejects(client.get('/redirect'), { status: 0 });
     assert.equal(escaped, false);
 });
+
+test('a slow read says it is waiting once, however many reads wait', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const answers = [];
+    const { client } = fixture(t, () => {
+        const answer = Promise.withResolvers();
+        answers.push(answer);
+        return answer.promise;
+    });
+    const said = [];
+    client.onWaiting = waiting => said.push(waiting);
+    const first = client.get('/one'), second = client.get('/two');
+    t.mock.timers.tick(2999);
+    assert.deepEqual(said, []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(said, [true]);
+    answers[0].resolve(json());
+    await first;
+    assert.deepEqual(said, [true]);
+    answers[1].resolve(json());
+    await second;
+    assert.deepEqual(said, [true, false]);
+});
+
+test('a quick, failed or cancelled read leaves no waiting message behind', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let answer;
+    const { client } = fixture(t, request => {
+        answer = Promise.withResolvers();
+        request.signal.addEventListener('abort', () => answer.reject(request.signal.reason));
+        return answer.promise;
+    });
+    const said = [];
+    client.onWaiting = waiting => said.push(waiting);
+    let read = client.get('/quick');
+    answer.resolve(json());
+    await read;
+    t.mock.timers.tick(5000);
+    assert.deepEqual(said, []);
+
+    read = client.get('/fails');
+    t.mock.timers.tick(3000);
+    answer.reject(new TypeError('offline'));
+    await assert.rejects(read, { status: 0 });
+    assert.deepEqual(said, [true, false]);
+
+    const controller = new AbortController();
+    read = client.get('/cancelled', null, controller.signal);
+    t.mock.timers.tick(3000);
+    controller.abort();
+    await assert.rejects(read);
+    assert.deepEqual(said, [true, false, true, false]);
+});

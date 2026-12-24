@@ -25,6 +25,8 @@
     <span class="brand-divider"></span><span class="product">Context reader</span>
     <button class="endpoint" @click="dialog='connection'"><i aria-hidden="true" class="ph ph-plugs-connected"></i>{{profile?.name || 'Choose endpoint'}}<i aria-hidden="true" class="ph ph-caret-down"></i></button>
   </header>
+  <p v-if="notice" class="server-note" role="status">{{ notice }}</p>
+  <p v-if="waking" class="server-note" role="status">Waking the server. This can take up to a minute.</p>
   <div class="layout">
     <button v-if="menu" class="scrim" aria-label="Close navigation" @click="menu=false"></button>
     <aside class="rail" :class="{expanded:menu}">

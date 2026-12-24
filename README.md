@@ -19,6 +19,8 @@ Run `npm ci && npm run build` and serve the contents of `site/` from any static 
 
 Edit [the profile configuration](site/js/config/config.js) to set deployment names, IAC mount URLs and the default selection. The primary profile uses same-origin `/iac`. Keep profile IDs stable because shared links refer to them. For cross-origin deployment the endpoint and gateway must allow the SPA origin, permit the Authorization header, and expose WWW-Authenticate to the browser. Use HTTPS when sending remote Basic credentials.
 
+When a read has no answer after 3 seconds, the reader says that the server is waking. On a canary, it also says that everything written there is lost.
+
 The first request is anonymous. A Basic challenge opens a sign-in dialog and resumes the read. Credentials stay in memory until sign-out, profile change or reload. A forbidden resource shows its access error in the current view. Entra sign-in is outside the first release.
 
 ## Discovering a corpus

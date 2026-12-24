@@ -1,4 +1,5 @@
 const CONTEXT_VERSION = 'context.chthonios.org/v1';
+const SLOW_MS = 3000;
 
 function httpError(status, message) {
     return Object.assign(new Error(message), { status });
@@ -156,6 +157,24 @@ export class Auth {
 }
 
 export class Client {
+    // Called with true when a first read becomes slow, and with false when none is.
+    onWaiting = null;
+    slow = 0;
+
+    async answer(url, options) {
+        let waiting = false;
+        const timer = setTimeout(() => {
+            waiting = true;
+            if (++this.slow === 1) this.onWaiting?.(true);
+        }, SLOW_MS);
+        try {
+            return await fetch(url, options);
+        } finally {
+            clearTimeout(timer);
+            if (waiting && --this.slow === 0) this.onWaiting?.(false);
+        }
+    }
+
     configure(base, auth) {
         const url = endpoint(base);
         this.auth?.clear();
@@ -203,7 +222,7 @@ export class Client {
             if (credential) headers.set('Authorization', credential.header);
             let response;
             try {
-                response = await fetch(url, options);
+                response = await this.answer(url, options);
             } catch (error) {
                 signal.throwIfAborted();
                 throw httpError(0, 'Could not reach the configured endpoint. ' + error.message);

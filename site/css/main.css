@@ -30,6 +30,7 @@ h1,h2,h3,p{margin:0}h1,h2{font-family:var(--display);font-weight:400}
 .rail-label{color:var(--rail-muted);margin:0 12px 9px}.rail-ns{display:flex;align-items:center;gap:8px;margin:0 12px 6px;overflow-wrap:anywhere;font-weight:600}
 .rail a,.rail-foot button{display:flex;gap:11px;align-items:center;color:var(--rail-text);padding:9px 12px;line-height:21px;border-radius:5px;text-align:left;font-size:15px}
 .rail a:hover,.rail a[aria-current],.rail-foot button:hover{background:var(--rail-active)}.rail a[aria-current]{box-shadow:inset 3px 0 #dca175;font-weight:600}.rail-foot{display:grid;margin-top:auto;padding-top:20px;border-top:1px solid #ffffff25}.rail-foot button{color:var(--rail-muted)}
+.server-note{padding:9px 30px;font-size:14px;color:var(--ink);background:var(--tint);border-bottom:1px solid var(--border)}
 main{min-width:0;padding:29px clamp(20px,4vw,64px) 50px;outline:none}
 .breadcrumb{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);flex-wrap:wrap}.breadcrumb a{display:inline-flex;align-items:center;gap:6px;color:inherit}.breadcrumb>.ph{font-size:10px}
 .page-heading{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:26px 0 25px;border-bottom:1px solid var(--border);margin-bottom:22px}
