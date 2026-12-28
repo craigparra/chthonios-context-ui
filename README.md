@@ -48,3 +48,7 @@ npm run test:browser
 ```
 
 The tests use local fixtures and mocked IAC responses. They cover authentication, resource identity, graph mapping, documents, history and browser navigation. The browser suite runs against the static development server. The [design](docs/superpowers/specs/2026-12-11-context-ui-design.md) documents how the reader maps those views to Chthonios resources.
+
+## License
+
+[MIT](LICENSE)
