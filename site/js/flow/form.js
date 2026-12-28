@@ -1,6 +1,6 @@
 // A form from the JSON Schema of a flow's type. A draft holds what a person has typed; reading it gives the value, or marks
 // each field that is wrong. The rules here are Lean's own readers' and are never stricter: a good value must be typeable.
-import { parse, same, stringify, text } from './json.js';
+import { isRaw, parse, same, stringify, text } from './json.js';
 
 const isNull = schema => schema.type === 'null';
 const integerOf = schema => schema.type === 'integer' ? schema : schema.anyOf?.find(s => s.type === 'integer');
@@ -35,6 +35,10 @@ export function hint(schema) {
 
 let rows = 0;
 
+// A saved value may be of a type the flow no longer has. What doesn't fit is left empty.
+const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value) && !isRaw(value) ? value : null;
+const typedText = value => value == null || (typeof value === 'object' && !isRaw(value)) ? '' : text(value);
+
 export function draftOf(schema, value) {
   const draft = {error: ''};
   switch (shape(schema)) {
@@ -48,22 +52,22 @@ export function draftOf(schema, value) {
         this.inner = carried ? draftOf(carried, held) : null;
       }});
       const only = schema.oneOf.length === 1 ? schema.oneOf[0].properties.tag.const : '';
-      const tag = caseOf(schema, value?.tag) ? value.tag : only;
-      if (tag) draft.choose(tag, value?.value);
+      const tag = caseOf(schema, plain(value)?.tag) ? value.tag : only;
+      if (tag) draft.choose(tag, plain(value)?.value);
       return draft;
     }
     case 'record':
       return Object.assign(draft, {fields: Object.fromEntries(fieldNames(schema).map(name =>
-        [name, draftOf(schema.properties[name], value?.[name])]))});
+        [name, draftOf(schema.properties[name], plain(value)?.[name])]))});
     case 'list': case 'map': {
       const inner = schema.items ?? schema.additionalProperties;
       const row = (held, key = '') => ({id: ++rows, key, inner: draftOf(inner, held)});
-      const held = schema.items ? (value ?? []).map(item => row(item)) : Object.entries(value ?? {}).map(([key, item]) => row(item, key));
+      const held = schema.items ? (Array.isArray(value) ? value : []).map(item => row(item)) : Object.entries(plain(value) ?? {}).map(([key, item]) => row(item, key));
       return Object.assign(draft, {rows: held, add() { this.rows.push(row()); },
         remove(gone) { this.rows = this.rows.filter(one => one.id !== gone.id); }});
     }
     case 'json': return Object.assign(draft, {text: value === undefined ? '' : stringify(value)});
-    default: return Object.assign(draft, {text: value === undefined ? '' : text(value)});
+    default: return Object.assign(draft, {text: typedText(value)});
   }
 }
 

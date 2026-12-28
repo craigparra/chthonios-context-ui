@@ -167,3 +167,10 @@ test('every value of the recorded runs comes back as it was', () => {
   }
   assert.ok(seen > 40, String(seen));
 });
+
+test('a value that no longer fits its type gives a form to correct, and not a fault', () => {
+  const schema = record({n:int, list:{type:'array',items:int}, map:{type:'object',additionalProperties:int}, pick:{oneOf:[record({tag:{const:'A'}}), record({tag:{const:'B'}})]}, inner:record({x:int}), flag:{type:'boolean'}});
+  for (const old of ['text', 7, null, [], {n:{}, list:{a:1}, map:[1], pick:{tag:'Z'}, inner:'x', flag:3}, {list:'ab', map:'ab', pick:'A', inner:null}]) {
+    assert.equal(readDraft(schema, draftOf(schema, old)).ok, false);
+  }
+});
