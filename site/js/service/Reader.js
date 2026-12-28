@@ -341,6 +341,25 @@ export class Reader {
   // A Flow's run on an input, with every answer it waits for.
   trace(ref, input, answers, signal) { return this.client.flow(flowPath(ref) + '/trace', {input, answers}, signal); }
 
+  // The Producers of a namespace, which can answer a Flow's questions. A label says that a Producer's reply comes later.
+  async producers(namespace, signal) {
+    const all = await allPages(offset => this.kind(namespace, CORE, 'Producer', {offset, limit: 200, signal}));
+    return all.map(({metadata}) => ({name: metadata.name, later: metadata.labels?.['flow.chthonios.org/reply'] === 'later'}))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // Sends a message through a Producer: request waits for the reply, and send for the endpoint to take it.
+  ask(namespace, producer, body, signal) {
+    const path = resourcePath({apiVersion: CORE, namespace, kind: 'Producer', name: producer.name});
+    return this.client.call(path + (producer.later ? '/send' : '/request'), body, signal);
+  }
+
+  // The FlowAnswer that a call's later reply is stored as, or null while there is none.
+  async reply(namespace, call, signal) {
+    const page = await this.kind(namespace, FLOW, 'FlowAnswer', {where: ['name = ' + call], limit: 1, signal});
+    return page.items[0]?.spec?.flow ?? null;
+  }
+
   // What the stored check of a Flow found, or null when it can't be read.
   async verdict(ref, signal) {
     const path = resourcePath({...ref, apiVersion: FLOW, kind: 'FlowCheck', name: ref.name + '-check'});

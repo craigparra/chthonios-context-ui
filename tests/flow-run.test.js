@@ -60,6 +60,20 @@ test('a run is saved for its server and its flow, digit for digit', () => {
   assert.equal(mine.load(), null);
 });
 
+test('a call and the answer it gave are saved with the run', () => {
+  const kept = new Map(), storage = {getItem:k => kept.get(k) ?? null, setItem:(k,v) => kept.set(k,v)};
+  const mine = store(storage, 'b', {namespace:'n',name:'f'});
+  const call = {id:'call-1',key:'f/b',in:1,flow:'f',node:'b',producer:'p',later:true,state:'waiting',auto:true};
+  const run = {graph:'g',input:1,answers:withAnswer([], pending('f/a', 1), 2, 'call', {producer:'p',call:'call-0'}),beat:0,calls:[call]};
+  mine.save(run);
+  assert.deepEqual(mine.load(), run);
+  assert.deepEqual(run.answers, [{key:'f/a',in:1,out:2,from:'call',producer:'p',call:'call-0'}]);
+  for (const bad of [{answers:[{key:'f/a',in:1,out:2,from:'call'}]}, {calls:[{...call,state:'odd'}]}, {calls:[{...call,id:3}]}, {calls:{}}, {calls:[{...call,state:'replied'}]}]) {
+    mine.save({...run,...bad});
+    assert.equal(mine.load(), null, stringify(bad));
+  }
+});
+
 test('a storage that fails or holds rubbish is an empty one', () => {
   const broken = () => { throw new Error('denied'); };
   const none = store({getItem:broken,setItem:broken,removeItem:broken}, 'b', {namespace:'n',name:'f'});

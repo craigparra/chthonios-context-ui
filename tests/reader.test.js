@@ -344,3 +344,23 @@ test('a Flow is outlined and traced, and its check is read when there is one', a
   assert.equal(await reader.verdict(flow), null);
   assert.throws(() => reader.outline({...flow, kind:'FlowCheck'}), /Flow reference/);
 });
+
+test('a Producer is found, asked and sent to, and a later reply is looked for by name', async () => {
+  const posts = [], gets = [];
+  let items = [];
+  const reader = new Reader({
+    call(path, body) { posts.push([path, body]); return 'said'; },
+    get(path, params) { gets.push([path, params]); return {metadata:{}, spec:{items}}; }});
+  items = [{metadata:{namespace:'acme',name:'b',labels:{'flow.chthonios.org/reply':'later'}}}, {metadata:{namespace:'acme',name:'a'}}];
+  assert.deepEqual(await reader.producers('acme'), [{name:'a',later:false},{name:'b',later:true}]);
+  assert.equal(gets[0][0], '/namespaces/acme/Producer');
+  assert.equal(gets[0][1].apiVersion, 'iac.chthonios.org/v1');
+  assert.equal(await reader.ask('acme', {name:'a',later:false}, {body:1}), 'said');
+  await reader.ask('acme', {name:'b',later:true}, {body:2});
+  assert.deepEqual(posts, [['/namespaces/acme/Producer/a/request',{body:1}],['/namespaces/acme/Producer/b/send',{body:2}]]);
+  items = [];
+  assert.equal(await reader.reply('acme', 'call-1'), null);
+  assert.deepEqual(gets.at(-1), ['/namespaces/acme/FlowAnswer', {apiVersion:'flow.chthonios.org/v1', w:['name = call-1'], offset:0, limit:1}]);
+  items = [{metadata:{name:'call-1'},spec:{flow:{asked:'a',reply:'null'}}}];
+  assert.deepEqual(await reader.reply('acme', 'call-1'), {asked:'a',reply:'null'});
+});

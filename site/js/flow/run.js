@@ -1,10 +1,12 @@
 // A run is an input and the answers so far. Each new answer traces the flow again from its start.
+import { wholeCall } from './calls.js';
 import { parse, same, stringify } from './json.js';
 
 const question = (one, other) => one.key === other.key && same(one.in, other.in);
 
-export const withAnswer = (answers, pending, out, from) =>
-  [...answers.filter(answer => !question(answer, pending)), {key: pending.key, in: pending.in, out, from}];
+// from says who answered: person, example, or call with its producer and its id.
+export const withAnswer = (answers, pending, out, from, by) =>
+  [...answers.filter(answer => !question(answer, pending)), {key: pending.key, in: pending.in, out, from, ...by}];
 
 // The answers as the trace verb takes them.
 export function grouped(answers) {
@@ -32,8 +34,10 @@ export function unused(answer, trace) {
 }
 
 function whole(run) {
+  const answered = a => ['person', 'example'].includes(a.from) || (a.from === 'call' && typeof a.producer === 'string' && typeof a.call === 'string');
   return typeof run?.graph === 'string' && run.input !== undefined && Number.isInteger(run.beat) && Array.isArray(run.answers) &&
-    run.answers.every(a => typeof a?.key === 'string' && a.in !== undefined && a.out !== undefined && ['person', 'example'].includes(a.from));
+    run.answers.every(a => typeof a?.key === 'string' && a.in !== undefined && a.out !== undefined && answered(a)) &&
+    (run.calls === undefined || (Array.isArray(run.calls) && run.calls.every(wholeCall)));
 }
 
 // Keeps one run for each flow of each server. Storage is optional.
@@ -42,7 +46,7 @@ export function store(storage, base, ref) {
   const attempt = action => { try { return action(); } catch { return null; } };
   return {
     load: () => attempt(() => { const run = parse(storage.getItem(key)); return whole(run) ? run : null; }),
-    save: ({graph, input, answers, beat}) => { attempt(() => storage.setItem(key, stringify({graph, input, answers, beat}))); },
+    save: ({graph, input, answers, beat, calls}) => { attempt(() => storage.setItem(key, stringify({graph, input, answers, beat, calls}))); },
     clear: () => { attempt(() => storage.removeItem(key)); },
   };
 }

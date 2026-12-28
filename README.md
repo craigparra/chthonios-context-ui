@@ -47,13 +47,26 @@ Open a `Flow` in its namespace's **Resources** and choose **Play this flow**. Th
 1. Fill in what goes in. The form follows the type of the flow's start node, and an example fills it when the node has any.
 2. Choose **Run it**. Each step shows what a node was given, what it gave, and which guards held. Use the buttons, the timeline, or the left and right arrow keys and space.
 3. When the flow asks for something it can't compute, it pauses. Type the answer, or fill in an example and accept it. Several questions can wait at once, in any order. **Take back** undoes an answer.
+4. Or have a service answer. When the flow's namespace holds a `Producer`, choose it under **Ask a service…** and press **Ask it**. Its reply becomes the answer.
 
 - The server runs the flow and checks every answer. The reader evaluates nothing, and shows the server's reason when it refuses.
 - Moving through the steps sends nothing. Each answer asks the server for the whole run again.
 - The input, the answers and the step are kept in the browser, for each flow of each server, until you choose **Clear**. Don't type secrets into a form.
 - If the stored flow changes, the player says so and starts again with the same input.
 
-The reader sends three POST requests: `similar` on a Statement, and `outline` and `trace` on a Flow. None changes anything on the server.
+### Asking a service
+
+- A question goes out only when you press **Ask it** or **Send again**. Running, stepping and reloading send nothing. The service may act on it.
+- The server checks the reply as it checks a typed answer. When the service fails, or its reply doesn't fit, the question stays open and the reason shows.
+- A `Producer` with the label `flow.chthonios.org/reply: later` replies later. The reader looks for a `FlowAnswer` with the call's name every two seconds, also after a reload. An answer you type wins over a reply that comes after it.
+- A call is kept in the browser before it is sent. If the page closes while a service is answering, the call shows as **reply unknown**, and only you can send it again.
+- The service you choose for a node is kept in the browser. The flow doesn't change.
+
+A `Producer` gets what the node was given as its body, and the headers `x-chth-flow-call`, `x-chth-flow-namespace`, `x-chth-flow-flow` and `x-chth-flow-node`. The flow server's repository has [example Producers, Routes and a service](https://github.com/craigparra/chthonios-context-flow-server/tree/main/deploy/calls).
+
+### What the reader posts
+
+The reader posts to five verbs: `similar` on a Statement, `outline` and `trace` on a Flow, and `request` and `send` on a Producer. The first three change nothing. The last two reach whatever the `Producer` reaches, and go only when you ask.
 
 ## Verify
 

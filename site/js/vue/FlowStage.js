@@ -16,19 +16,19 @@ const words = (x, y, content, attributes) => svg('text', {x, y, ...attributes}, 
 const middle = (item, y, content, attributes) => words(item.w / 2, y, content, {'text-anchor': 'middle', ...attributes});
 const fitted = (name, width) => name.length * 7.6 > width - 20 ? name.slice(0, Math.floor((width - 28) / 7.6)) + '…' : name;
 
-function saying(item) {
+function saying(item, calling) {
   const {node, last} = item;
   if (item.via) return item.state === 'seen' ? `ran ${item.count} ${item.count === 1 ? 'time' : 'times'}` : 'a flow, for each';
   if (!last) return kinds[node.kind] ?? node.kind;
   const tag = last.out?.tag;
-  const said = item.waiting ? 'needs an answer' : node.kind === 'handoff' ? 'handed off' : !last.out ? 'running' :
+  const said = item.waiting ? (calling?.has(last.id) ? 'waits for a reply' : 'needs an answer') : node.kind === 'handoff' ? 'handed off' : !last.out ? 'running' :
     node.gathers && tag === 'Wait' ? 'waiting' : (tag ?? 'done') + (!last.edge && node.ends?.includes(tag) ? ' ■ ended' : '');
   return item.visits.length > 1 ? `${said} · visit ${item.visits.length}` : said;
 }
 
 // Draws a layout, moves from the last one to it, and lets a person drag it about and pick a visit.
 export default {
-  props: { drawing: { type: Object, required: true }, beat: { type: Number, required: true }, forward: Boolean, selected: String, name: String },
+  props: { drawing: { type: Object, required: true }, beat: { type: Number, required: true }, forward: Boolean, selected: String, name: String, calling: Set },
   emits: ['select'],
   setup(props, { emit }) {
     const stage = ref(null), scene = ref(null), whole = ref(false);
@@ -88,7 +88,7 @@ export default {
         svg('title', {}, document.createTextNode(name)), item.state === 'now' && svg('rect', {class: 'halo', ...box}), svg('rect', {class: 'box', ...box}),
         kind === 'handoff' && svg('rect', {class: 'inside', x: 4, y: 4, width: item.w - 8, height: item.h - 8, rx: 21}),
         kind === 'flow' && svg('path', {class: 'stack', d: `M${item.w - 22},10 h12 v9 h-12 z M${item.w - 18},7 h12 v9`}),
-        middle(item, 21, fitted(name, item.w)), middle(item, 38, saying(item), {class: 'saying'}));
+        middle(item, 21, fitted(name, item.w)), middle(item, 38, saying(item, props.calling), {class: 'saying'}));
         if (item.last) drawn.addEventListener('click', () => { if (!dragged) emit('select', item.last.id); });
         add(drawn);
       }
@@ -129,7 +129,7 @@ export default {
     const drop = () => { grab = null; };
 
     let beat = props.beat;
-    watch(() => props.drawing, () => { const moved = props.beat !== beat; beat = props.beat; show(moved); }, {flush: 'post'});
+    watch(() => [props.drawing, props.calling], () => { const moved = props.beat !== beat; beat = props.beat; show(moved); }, {flush: 'post'});
     watch(whole, () => { pan = {x: 0, y: 0}; show(false); });
     onMounted(() => {
       addEventListener('pointermove', drag); addEventListener('pointerup', drop); addEventListener('pointercancel', drop);

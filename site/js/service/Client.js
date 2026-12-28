@@ -1,8 +1,15 @@
 import { parse, stringify } from '../flow/json.js';
 
 const CONTEXT_VERSION = 'context.chthonios.org/v1';
+const CORE_VERSION = 'iac.chthonios.org/v1';
 const FLOW_VERSION = 'flow.chthonios.org/v1';
 const SLOW_MS = 3000;
+// What may be posted, by mode.
+const POSTS = {
+    similar: [/^namespaces\/[^/]+\/Statement\/[^/]+\/similar$/, CONTEXT_VERSION, 'the context Statement similar operation'],
+    flow: [/^namespaces\/[^/]+\/Flow\/[^/]+\/(outline|trace)$/, FLOW_VERSION, 'the Flow outline or trace operation'],
+    call: [/^namespaces\/[^/]+\/Producer\/[^/]+\/(request|send)$/, CORE_VERSION, 'the Producer request or send operation'],
+};
 
 function httpError(status, message) {
     return Object.assign(new Error(message), { status });
@@ -41,7 +48,7 @@ function requestURL(base, path, params) {
     return url;
 }
 
-// The reader changes nothing, so it posts only to the verbs that change nothing.
+// The reader writes nothing to the graph. It posts only to these verbs, and to a Producer's only when a person asks for it.
 function postOnly(base, url, pattern, version, operation) {
     const relative = url.pathname.slice(base.pathname.length);
     if (!pattern.test(relative) || /%2f/i.test(relative) || url.searchParams.getAll('apiVersion').some(v => v !== version)) {
@@ -222,6 +229,22 @@ export class Client {
         return this.read(path, null, signal, 'flow', stringify(body));
     }
 
+    // The Producer verbs request and send, which reach whatever the Producer reaches. The reply is text.
+    call(path, body, signal) {
+        return this.read(path, null, signal, 'call', stringify(body));
+    }
+
+    async text(response, signal) {
+        try {
+            const text = await response.text();
+            signal.throwIfAborted();
+            return text;
+        } catch (error) {
+            signal.throwIfAborted();
+            throw httpError(0, 'The reply was cut off. ' + error.message);
+        }
+    }
+
     async read(path, params, callerSignal, mode, body = '{}') {
         const base = new URL(this.base);
         const url = requestURL(base, path, params);
@@ -231,11 +254,8 @@ export class Client {
         const signal = callerSignal ? AbortSignal.any([session, callerSignal]) : session;
         const headers = new Headers({ Accept: mode === 'bytes' ? '*/*' : 'application/json' });
         const options = { method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store', headers, signal };
-        if (mode === 'similar' || mode === 'flow') {
-            if (mode === 'similar') postOnly(base, url, /^namespaces\/[^/]+\/Statement\/[^/]+\/similar$/, CONTEXT_VERSION,
-                'the context Statement similar operation');
-            else postOnly(base, url, /^namespaces\/[^/]+\/Flow\/[^/]+\/(outline|trace)$/, FLOW_VERSION,
-                'the Flow outline or trace operation');
+        if (POSTS[mode]) {
+            postOnly(base, url, ...POSTS[mode]);
             options.method = 'POST';
             options.body = body;
             headers.set('Content-Type', 'application/json');
@@ -253,9 +273,10 @@ export class Client {
                 throw httpError(0, 'Could not reach the configured endpoint. ' + error.message);
             }
             signal.throwIfAborted();
-            const refused = mode === 'flow' && response.status === 400 ? await reason(response) : null;
+            const refused = (mode === 'flow' && response.status === 400) || (mode === 'call' && [400, 500].includes(response.status)) ?
+                await reason(response) : null;
             signal.throwIfAborted();
-            if (refused) throw httpError(400, refused);
+            if (refused) throw httpError(response.status, refused);
             if (!response.ok) response.body?.cancel().catch(() => {});
             if (response.status === 401) {
                 auth.reject(credential);
@@ -270,6 +291,7 @@ export class Client {
                     'The endpoint returned HTTP ' + response.status + '.');
             }
             if (mode === 'bytes') return response;
+            if (mode === 'call') return this.text(response, signal);
             try {
                 const data = mode === 'flow' ? parse(await response.text()) : await response.json();
                 signal.throwIfAborted();

@@ -293,6 +293,28 @@ test('a refused flow request gives its reason, and a failed one only its status'
         { status: 500, message: 'The endpoint returned HTTP 500.' });
 });
 
+test('the client posts only request and send to a Producer, and gives the reply as text', async t => {
+    let answer = () => new Response('{"n":12345678901234567890}');
+    const { client, requests } = fixture(t, () => answer());
+    for (const path of ['/namespaces/n/Producer/p/asyncSend', '/namespaces/n/Producer/p/delete', '/namespaces/n/Route/r/request',
+        '/namespaces/n/Producer/a%2Fb/send', '/namespaces/n/Producer/p', '/namespaces/n/Producer/p/request/x']) {
+        await assert.rejects(client.call(path, {}), TypeError);
+    }
+    await assert.rejects(client.call('/namespaces/n/Producer/p/send?apiVersion=elsewhere/v1', {}), TypeError);
+    await assert.rejects(client.flow('/namespaces/n/Producer/p/send', {}), TypeError);
+    assert.equal(requests.length, 0);
+    assert.equal(await client.call('/namespaces/n/Producer/p/request', { headers: { a: 'b' }, body: 1 }), '{"n":12345678901234567890}');
+    assert.equal(requests[0].method, 'POST');
+    assert.equal(new URL(requests[0].url).search, '?apiVersion=iac.chthonios.org%2Fv1');
+    assert.equal(await requests[0].text(), '{"headers":{"a":"b"},"body":1}');
+    answer = () => new Response('not JSON');
+    assert.equal(await client.call('/namespaces/n/Producer/p/send', {}), 'not JSON');
+    answer = () => Response.json({ error: 'the service answered 503' }, { status: 500 });
+    await assert.rejects(client.call('/namespaces/n/Producer/p/request', {}), { status: 500, message: 'the service answered 503' });
+    answer = () => new Response('<html>', { status: 504 });
+    await assert.rejects(client.call('/namespaces/n/Producer/p/request', {}), { status: 504, message: 'The endpoint returned HTTP 504.' });
+});
+
 test('a flow request is sent again with its body after sign-in', async t => {
     const bodies = [];
     const { client, auth } = fixture(t, async request => {
