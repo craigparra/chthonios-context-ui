@@ -265,3 +265,41 @@ test('a quick, failed or cancelled read leaves no waiting message behind', async
     await assert.rejects(read);
     assert.deepEqual(said, [true, false, true, false]);
 });
+
+test('the client posts only outline and trace to a Flow', async t => {
+    const { client, requests } = fixture(t, () => new Response('{"in":{"n":12345678901234567890}}'));
+    for (const path of ['/namespaces/n/Flow/f/run', '/namespaces/n/Flow/f/emit', '/namespaces/n/Statement/s/trace',
+        '/namespaces/n/Flow/f%2Fg/trace', '/namespaces/n/Flow/f', '/apply']) {
+        await assert.rejects(client.flow(path, {}), TypeError);
+    }
+    await assert.rejects(client.flow('/namespaces/n/Flow/f/trace?apiVersion=elsewhere/v1', {}), TypeError);
+    assert.equal(requests.length, 0);
+    const reply = await client.flow('/namespaces/n/Flow/f/trace', { input: 1 });
+    assert.equal(requests[0].method, 'POST');
+    assert.equal(new URL(requests[0].url).search, '?apiVersion=flow.chthonios.org%2Fv1');
+    assert.equal(await requests[0].text(), '{"input":1}');
+    await client.flow('/namespaces/n/Flow/f/trace', reply);
+    assert.equal(await requests[1].text(), '{"in":{"n":12345678901234567890}}');
+});
+
+test('a refused flow request gives its reason, and a failed one only its status', async t => {
+    let status = 400;
+    const { client } = fixture(t, () => Response.json({ error: 'the input: expected an object, got 3' }, { status }));
+    await assert.rejects(client.flow('/namespaces/n/Flow/f/trace', {}),
+        { status: 400, message: 'the input: expected an object, got 3' });
+    await assert.rejects(client.get('/kinds/Flow'), { status: 400, message: 'The endpoint returned HTTP 400.' });
+    status = 500;
+    await assert.rejects(client.flow('/namespaces/n/Flow/f/trace', {}),
+        { status: 500, message: 'The endpoint returned HTTP 500.' });
+});
+
+test('a flow request is sent again with its body after sign-in', async t => {
+    const bodies = [];
+    const { client, auth } = fixture(t, async request => {
+        bodies.push(await request.clone().text());
+        return request.headers.get('Authorization') === authorization ? json() : challenge();
+    });
+    auth.onChallenge = async () => credentials;
+    await client.flow('/namespaces/n/Flow/f/trace', { input: 'x' });
+    assert.deepEqual(bodies, ['{"input":"x"}', '{"input":"x"}']);
+});

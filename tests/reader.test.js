@@ -324,3 +324,23 @@ test('filtered aggregate pagination preserves matches when list transforms omit 
   assert.deepEqual(last.items.map(row=>row.metadata.name),['match-c']);
   assert.equal(last.next,null);
 });
+
+test('a Flow is outlined and traced, and its check is read when there is one', async () => {
+  const flow = {apiVersion:'flow.chthonios.org/v1', kind:'Flow', namespace:'acme', name:'loan'};
+  const posts = [];
+  let check = () => ({spec:{flow:{status:'sound'}}});
+  const reader = new Reader({
+    flow(path, body) { posts.push([path, body]); return {}; },
+    get(path, params) {
+      assert.equal(path, '/namespaces/acme/FlowCheck/loan-check');
+      assert.equal(params.apiVersion, 'flow.chthonios.org/v1');
+      return check();
+    }});
+  await reader.outline(flow);
+  await reader.trace(flow, {amount:1}, {});
+  assert.deepEqual(posts, [['/namespaces/acme/Flow/loan/outline', {}], ['/namespaces/acme/Flow/loan/trace', {input:{amount:1}, answers:{}}]]);
+  assert.equal(await reader.verdict(flow), 'sound');
+  check = () => { throw Object.assign(new Error('none'), {status:404}); };
+  assert.equal(await reader.verdict(flow), null);
+  assert.throws(() => reader.outline({...flow, kind:'FlowCheck'}), /Flow reference/);
+});

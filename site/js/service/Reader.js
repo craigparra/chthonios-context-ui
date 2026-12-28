@@ -3,6 +3,7 @@ import {CORE, CONTEXT, isRef, parseKey, refKey, refOf} from './resources.js';
 const SKOS = 'skos.chthonios.org/v1';
 const PROV = 'prov.chthonios.org/v1';
 const BIBO = 'bibo.chthonios.org/v1';
+const FLOW = 'flow.chthonios.org/v1';
 const PARENT = 'iac.chthonios.org/parent-resource';
 const PAGE_SIZE = 40;
 const HAS_PART = 'rdf.chthonios.org/v1/dcterms/Property/hasPart';
@@ -24,6 +25,11 @@ function resourcePath(ref) {
 function documentPath(ref) {
   if (!isRef(ref) || ref.kind !== 'Document' || ref.apiVersion !== CORE) throw new Error('A core Document reference is required.');
   return '/documents/' + segment(ref.namespace) + '/' + segment(ref.name);
+}
+
+function flowPath(ref) {
+  if (ref?.apiVersion !== FLOW || ref.kind !== 'Flow') throw new Error('A Flow reference is required.');
+  return resourcePath(ref);
 }
 
 function paging({offset = 0, limit = PAGE_SIZE} = {}) {
@@ -311,6 +317,19 @@ export class Reader {
   document(ref, signal) { return this.client.bytes(documentPath(ref), signal); }
 
   documentURL(ref) { return this.base.replace(/\/$/, '') + documentPath(ref); }
+
+  // What a player draws of a Flow, and the schema of each of its forms.
+  outline(ref, signal) { return this.client.flow(flowPath(ref) + '/outline', {}, signal); }
+
+  // A Flow's run on an input, with every answer it waits for.
+  trace(ref, input, answers, signal) { return this.client.flow(flowPath(ref) + '/trace', {input, answers}, signal); }
+
+  // What the stored check of a Flow found, or null when it can't be read.
+  async verdict(ref, signal) {
+    const path = resourcePath({...ref, apiVersion: FLOW, kind: 'FlowCheck', name: ref.name + '-check'});
+    try { return (await this.client.get(path, {apiVersion: FLOW}, signal))?.spec?.flow?.status ?? null; }
+    catch (error) { signal?.throwIfAborted(); return null; }
+  }
 
   async similar(ref, signal, options = {}) {
     if (ref.apiVersion !== CONTEXT || ref.kind !== 'Statement') throw new Error('Similarity requires a context Statement.');

@@ -1,4 +1,7 @@
+import { parse, stringify } from '../flow/json.js';
+
 const CONTEXT_VERSION = 'context.chthonios.org/v1';
+const FLOW_VERSION = 'flow.chthonios.org/v1';
 const SLOW_MS = 3000;
 
 function httpError(status, message) {
@@ -36,6 +39,25 @@ function requestURL(base, path, params) {
         }
     }
     return url;
+}
+
+// The reader changes nothing, so it posts only to the verbs that change nothing.
+function postOnly(base, url, pattern, version, operation) {
+    const relative = url.pathname.slice(base.pathname.length);
+    if (!pattern.test(relative) || /%2f/i.test(relative) || url.searchParams.getAll('apiVersion').some(v => v !== version)) {
+        throw new TypeError('Expected ' + operation + '.');
+    }
+    url.searchParams.set('apiVersion', version);
+}
+
+// Why the endpoint refused a request, when it says so.
+async function reason(response) {
+    try {
+        const { error } = await response.json();
+        return typeof error === 'string' && error ? error : null;
+    } catch {
+        return null;
+    }
 }
 
 function basicRealm(header) {
@@ -195,7 +217,12 @@ export class Client {
         return this.read(path, params, signal, 'similar');
     }
 
-    async read(path, params, callerSignal, mode) {
+    // The Flow verbs outline and trace. Neither changes anything.
+    flow(path, body, signal) {
+        return this.read(path, null, signal, 'flow', stringify(body));
+    }
+
+    async read(path, params, callerSignal, mode, body = '{}') {
         const base = new URL(this.base);
         const url = requestURL(base, path, params);
         const auth = this.auth;
@@ -204,15 +231,13 @@ export class Client {
         const signal = callerSignal ? AbortSignal.any([session, callerSignal]) : session;
         const headers = new Headers({ Accept: mode === 'bytes' ? '*/*' : 'application/json' });
         const options = { method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store', headers, signal };
-        if (mode === 'similar') {
-            const relative = url.pathname.slice(base.pathname.length);
-            if (!/^namespaces\/[^/]+\/Statement\/[^/]+\/similar$/.test(relative) ||
-                /%2f/i.test(relative) || url.searchParams.getAll('apiVersion').some(v => v !== CONTEXT_VERSION)) {
-                throw new TypeError('Expected the context Statement similar operation.');
-            }
-            url.searchParams.set('apiVersion', CONTEXT_VERSION);
+        if (mode === 'similar' || mode === 'flow') {
+            if (mode === 'similar') postOnly(base, url, /^namespaces\/[^/]+\/Statement\/[^/]+\/similar$/, CONTEXT_VERSION,
+                'the context Statement similar operation');
+            else postOnly(base, url, /^namespaces\/[^/]+\/Flow\/[^/]+\/(outline|trace)$/, FLOW_VERSION,
+                'the Flow outline or trace operation');
             options.method = 'POST';
-            options.body = '{}';
+            options.body = body;
             headers.set('Content-Type', 'application/json');
         }
 
@@ -228,6 +253,9 @@ export class Client {
                 throw httpError(0, 'Could not reach the configured endpoint. ' + error.message);
             }
             signal.throwIfAborted();
+            const refused = mode === 'flow' && response.status === 400 ? await reason(response) : null;
+            signal.throwIfAborted();
+            if (refused) throw httpError(400, refused);
             if (!response.ok) response.body?.cancel().catch(() => {});
             if (response.status === 401) {
                 auth.reject(credential);
@@ -243,7 +271,7 @@ export class Client {
             }
             if (mode === 'bytes') return response;
             try {
-                const data = await response.json();
+                const data = mode === 'flow' ? parse(await response.text()) : await response.json();
                 signal.throwIfAborted();
                 return data;
             } catch {
