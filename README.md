@@ -32,6 +32,7 @@ Filter the map by topic or namespace. **Read index** opens the linked document i
 ## Reading a graph
 
 - Opening a corpus shows every claim in it. When its graph has topic graphs, linked by `dcterms:isPartOf`, choose a topic above the claims to narrow them. Each claim in the list names its topic.
+- To see only the claims from one section of the source, choose it under **Section**. Each claim in the list names its section. The menu shows when the corpus has a stored `DocumentPart` for each section, which the ingest skill writes.
 - When a namespace holds one corpus, **Named graphs** opens it directly.
 - The namespace overview links to graph, scheme, document and Statement collections. Use the graph/list switch to change how a page of Statements is drawn. Select **Next page** to explore beyond the displayed results.
 - Select a scheme to explore its concepts, or follow a typed reference across namespaces. **Relationships** shows incoming and outgoing Statements. **Details** contains the manifest, retained revisions and children.

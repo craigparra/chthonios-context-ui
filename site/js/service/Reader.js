@@ -5,6 +5,7 @@ const PROV = 'prov.chthonios.org/v1';
 const BIBO = 'bibo.chthonios.org/v1';
 const FLOW = 'flow.chthonios.org/v1';
 const PARENT = 'iac.chthonios.org/parent-resource';
+const SOURCE = 'context.chthonios.org/source';
 const PAGE_SIZE = 40;
 const HAS_PART = 'rdf.chthonios.org/v1/dcterms/Property/hasPart';
 const PART_LIMIT = 50;
@@ -158,6 +159,16 @@ export class Reader {
     return groupGraphs(await allPages(offset => this.collection(namespace, 'graphs', {offset, limit: 200, signal})));
   }
 
+  // The sections of a corpus: the parts of its source documents, in order.
+  async parts(corpus, signal) {
+    const sources = [corpus.spec?.dcterms?.source].flat().filter(isRef).map(refKey);
+    if (!sources.length) return [];
+    const all = await allPages(offset => this.kind(corpus.metadata.namespace, BIBO, 'DocumentPart', {offset, limit: 200, signal}));
+    const place = part => sources.indexOf(refKey([part.spec?.dcterms?.isPartOf].flat()[0]));
+    return all.filter(part => place(part) >= 0).sort((a, b) => place(a) - place(b) ||
+      a.metadata.name.localeCompare(b.metadata.name, 'en', {numeric: true}));
+  }
+
   async namespaceResources(namespace, options = {}) {
     const path = '/namespaces/' + segment(namespace) + '/-/resources';
     const query = options.query?.trim().toLowerCase();
@@ -278,6 +289,12 @@ export class Reader {
     if (keys.length > PART_LIMIT) throw new Error('This corpus has too many topics to show together. Choose a topic.');
     const context = keys.length === 1 ? 'context = ' + keys[0] : 'context in (' + keys.join(',') + ')';
     return this.kind(null, CONTEXT, 'Statement', {...options, where: [context, ...(options.where ?? [])]});
+  }
+
+  // The claims that come from one section. The server can't search by section, so every claim is read.
+  async partStatements(graphs, part, {offset, limit, ...options} = {}) {
+    const all = await allPages(from => this.graphStatements(graphs, {...options, offset: from, limit: 1000}));
+    return slicePage(all.filter(item => item.metadata?.annotations?.[SOURCE] === part), {offset, limit});
   }
 
   relations(ref, direction, options = {}) {

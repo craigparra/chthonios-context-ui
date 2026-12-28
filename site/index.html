@@ -87,6 +87,11 @@
             <select v-if="isStatements" aria-label="Search field" v-model="field" @change="find">
               <option v-for="f in ['name','subject','predicate','object','context']" :value="f">{{f}}</option>
             </select>
+            <select v-if="graph && (parts.length>1 || route.part)" class="part" aria-label="Section" :value="route.part || ''" @change="narrowTo($event.target.value)">
+              <option value="">Every section</option>
+              <option v-for="part in parts" :key="refKey(refOf(part))" :value="refKey(refOf(part))">{{label(part) || part.metadata.name}}</option>
+              <option v-if="route.part && !parts.some(part => refKey(refOf(part))===route.part)" :value="route.part">{{route.part.split('/').at(-1)}}</option>
+            </select>
             <label v-if="isStatements && route.view==='graph'" class="graph-page-size">Page size
               <select :value="pageSize" aria-label="Graph page size" @change="setPageSize($event.target.value)">
                 <option v-for="size in [30,100,250,500,1000]" :key="size" :value="size">{{size}}</option>
@@ -112,12 +117,12 @@
                 <span class="item-icon"><i aria-hidden="true" class="ph" :class="'ph-'+(sections[section]?.[1] || 'stack')"></i></span>
                 <span class="entry-text" v-if="section==='namespaces'"><strong>{{namespaceTitle(item)}}</strong><small v-if="namespaceTitle(item)!==item.metadata.name">{{item.metadata.name}}</small></span>
                 <span class="entry-text" v-else-if="section==='kinds'"><strong>{{item.kind}}</strong><small>{{item.apiVersion}}<template v-if="item.aliases?.length"> · {{item.aliases.join(', ')}}</template></small></span>
-                <span class="entry-text" v-else-if="isStatements"><strong>{{termText(item.spec?.subject)}} <span class="predicate">{{termText(item.spec?.predicate)}}</span> {{termText(item.spec?.object)}}</strong><small>{{topicLabel(item) || item.metadata.namespace}} · {{item.metadata.name}}</small></span>
+                <span class="entry-text" v-else-if="isStatements"><strong>{{termText(item.spec?.subject)}} <span class="predicate">{{termText(item.spec?.predicate)}}</span> {{termText(item.spec?.object)}}</strong><small>{{origin(item)}} · {{item.metadata.name}}</small></span>
                 <span class="entry-text" v-else><strong>{{label(item) || item.metadata.name}}</strong><small v-if="page.topics">{{page.topics.get(refKey(item)) ? page.topics.get(refKey(item))+(page.topics.get(refKey(item))===1 ? ' topic' : ' topics') : 'One graph'}}</small><small v-else>{{item.kind}} · {{item.apiVersion}}</small></span>
                 <i aria-hidden="true" class="ph ph-arrow-up-right row-arrow"></i>
               </a>
             </div>
-            <div v-else class="state"><i aria-hidden="true" class="ph ph-folder-open"></i><p>{{route.q ? 'No matching entries on this page.' : 'This collection has no entries on this page.'}}</p><button v-if="route.q" class="quiet" @click="clearFind">Clear search</button></div>
+            <div v-else class="state"><i aria-hidden="true" class="ph ph-folder-open"></i><p>{{route.q ? 'No matching entries on this page.' : route.part && graph ? 'No claim in this corpus comes from this section.' : 'This collection has no entries on this page.'}}</p><button v-if="route.q" class="quiet" @click="clearFind">Clear search</button></div>
             <nav v-if="offset || hasNext" class="paging" aria-label="Collection pages">
               <a v-if="offset" class="quiet" :href="previousHref"><i aria-hidden="true" class="ph ph-arrow-left"></i>Previous page</a>
               <a v-if="hasNext" class="quiet" :href="nextHref">Next page<i aria-hidden="true" class="ph ph-arrow-right"></i></a>

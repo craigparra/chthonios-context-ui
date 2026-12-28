@@ -61,7 +61,7 @@ export default {
     const graphKey = computed(() => route.value.graph);
     const graph = computed(() => parseKey(graphKey.value));
     const graphTitle = ref('');
-    const corpora = shallowRef([]), corpusWarning = ref('');
+    const corpora = shallowRef([]), corpusWarning = ref(''), parts = shallowRef([]);
     // The corpus holding the open graph. Opening its main graph reads every topic too.
     const corpus = computed(() => graphKey.value ? corpora.value.find(({resource, topics}) =>
       [resource, ...topics.map(topic => topic.resource)].some(item => refKey(item) === graphKey.value)) : null);
@@ -74,6 +74,14 @@ export default {
       const topic = corpus.value?.topics.find(({resource}) => refKey(resource) === key);
       return topic ? label(topic.resource) : '';
     }
+    // Where a claim comes from: its topic graph, its section, or only its namespace.
+    function origin(item) {
+      const from = item.metadata.annotations?.['context.chthonios.org/source'];
+      const part = from && parts.value.find(one => refKey(refOf(one)) === from);
+      return [topicLabel(item), part && label(part)].filter(Boolean).join(' · ') || item.metadata.namespace;
+    }
+    const narrowTo = part => { location.hash = href({part, offset:null, trail:null, ref:null, tab:null}); };
+    const claims = options => route.value.part ? reader.partStatements(graphScope.value, route.value.part, options) : reader.graphStatements(graphScope.value, options);
     const selectedKey = computed(() => route.value.ref);
     const selected = computed(() => parseKey(selectedKey.value));
     const profile = computed(() => Object.hasOwn(profiles, route.value.profile) ? profiles[route.value.profile] : null);
@@ -170,7 +178,10 @@ export default {
           catch (error) { warning = 'The topics of this corpus could not be read, so only this graph is shown. ' + error.message; }
           if (controller.signal.aborted) return;
           corpora.value = known; corpusWarning.value = warning;
-          result = await reader.graphStatements(graphScope.value,opts);
+          const found = corpus.value ? await reader.parts(corpus.value.resource, controller.signal).catch(() => []) : [];
+          if (controller.signal.aborted) return;
+          parts.value = found;
+          result = await claims(opts);
         }
         else if (r.section === 'graphs' && r.ns && !r.q) {
           const found = await reader.corpora(r.ns, controller.signal);
@@ -212,7 +223,7 @@ export default {
       const items = [];
       try {
         do {
-          const result = await reader.graphStatements(graphScope.value, {offset:cursor, limit:1000, signal:controller.signal});
+          const result = await claims({offset:cursor, limit:1000, signal:controller.signal});
           if (!result.items.length && result.next != null) throw new Error('The graph endpoint returned an empty page while more Statements were available.');
           items.push(...result.items);
           cursor = result.next;
@@ -236,7 +247,7 @@ export default {
     function showCurrentPage() {
       location.hash = href({offset:fullGraphOffset.value || null,trail:fullGraphTrail.value,ref:null,tab:null});
     }
-    const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','q','field','offset','limit','doctype'].map(k=>route.value[k])));
+    const scope = computed(() => JSON.stringify(['profile','section','ns','kind','version','graph','part','q','field','offset','limit','doctype'].map(k=>route.value[k])));
     watch([scope,epoch], load, {immediate:true});
     watch([graphKey, profile, epoch], async (_, __, cleanup) => {
       graphTitle.value = '';
@@ -290,7 +301,7 @@ export default {
     onMounted(() => { window.addEventListener('hashchange', syncRoute); window.addEventListener('keydown', keys); });
     onBeforeUnmount(() => {request?.abort(); auth.clear(); window.removeEventListener('hashchange',syncRoute);window.removeEventListener('keydown',keys);});
     return {playing,openPlayer,flowHref,waking,notice,route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
-      corpus,corpusWarning,graphHref,topicLabel,
+      corpus,corpusWarning,graphHref,parts,origin,narrowTo,
       rows,page,pending,failure,epoch,signedIn,fullGraph,pageSize,graphLoadProgress,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
       href,selectTab,sectionHref,rowHref,sourceKinds,documentType,nextHref,previousHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,loadFullGraph,setPageSize,showCurrentPage,
       namespaceTitle,refKey,refOf,label,termText};

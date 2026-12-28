@@ -37,3 +37,25 @@ test('a corpus reads every page of graphs, and its graphs are queried as one', a
   assert.deepEqual(queries.at(-1), ['context = ' + refKey(ref('g-top'))]);
   assert.throws(() => reader.graphStatements(Array.from({length:51}, (_, i) => ref('g-' + i))), /Choose a topic/);
 });
+
+const part = (name, title, article = 'essay') => ({apiVersion:'bibo.chthonios.org/v1', kind:'DocumentPart', metadata:{namespace:'book', name},
+  spec:{dcterms:{title, isPartOf:{apiVersion:'bibo.chthonios.org/v1', kind:'Article', namespace:'book', name:article}}}});
+const pageOf = (all, {offset = 0, limit = 1000}) => ({metadata:{count:all.length, offset, size:all.slice(offset, offset + limit).length, continue:offset + limit < all.length},
+  spec:{items:all.slice(offset, offset + limit)}});
+
+test('the sections of a corpus are those of its own documents, in order', async () => {
+  const reader = new Reader({get: async (path, params) => pageOf([part('s10', 'Ten'), part('s2', 'Two'), part('s1', 'Elsewhere', 'other'), part('s1b', 'One')], params)});
+  const source = {apiVersion:'bibo.chthonios.org/v1', kind:'Article', namespace:'book', name:'essay'};
+  const corpus = {...graph('g-top'), spec:{dcterms:{title:'g-top', source}}};
+  assert.deepEqual((await reader.parts(corpus)).map(one => one.metadata.name), ['s1b', 's2', 's10']);
+  assert.deepEqual(await reader.parts(graph('g-top')), []);
+});
+
+test('the claims of a section are found on every page, then paged', async () => {
+  const s1 = refKey(refOf(part('s1', 'One'))), sources = {'context.chthonios.org/source':s1};
+  const all = Array.from({length:1203}, (_, i) => ({apiVersion:'context.chthonios.org/v1', kind:'Statement',
+    metadata:{namespace:'book', name:'c' + i, annotations:i % 400 === 2 ? sources : null}, spec:{}}));
+  const reader = new Reader({get: async (path, params) => pageOf(all, params)});
+  const found = await reader.partStatements(ref('g-top'), s1, {offset:1, limit:2});
+  assert.deepEqual([found.items.map(item => item.metadata.name), found.count, found.next], [['c402', 'c802'], 4, 3]);
+});

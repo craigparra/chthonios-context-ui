@@ -8,12 +8,13 @@ const claim = (name, context) => ({apiVersion:CONTEXT, kind:'Statement', metadat
   spec:{subject:name, predicate:'says', object:'something', context:ref(context)}});
 const list = items => ({metadata:{count:items.length, size:items.length, continue:false}, spec:{items}});
 const book = graph('g-book', 'The book');
-const claims = [claim('whole', 'g-book'), claim('king', 'g-kings'), claim('quote', 'g-quoted')];
+const everyClaim = [claim('whole', 'g-book'), claim('king', 'g-kings'), claim('quote', 'g-quoted')];
 
-async function serve(page, graphs, denied = false) {
+async function serve(page, graphs, denied = false, parts = [], claims = everyClaim) {
   await page.route('**/iac/**', route => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path.endsWith('/namespaces/book/Entity')) return denied ? route.fulfill({status:403}) : route.fulfill({json:list(graphs)});
+    if (path.endsWith('/namespaces/book/DocumentPart')) return route.fulfill({json:list(parts)});
     if (path.includes('/Entity/')) return route.fulfill({json:graphs.find(item => path.endsWith('/' + item.metadata.name))});
     if (path.endsWith('/kinds/Statement')) {
       const keys = url.searchParams.getAll('w').find(value => value.startsWith('context')).replace(/^context (=|in) /, '').replace(/[()]/g, '').split(',');
@@ -63,4 +64,27 @@ test('an unreadable graph list says that only one graph is shown', async ({page}
   await page.goto('/#profile=primary&ns=book&section=statements&graph=' + encodeURIComponent(PROV + '/book/Entity/g-book'));
   await expect(page.locator('.entry')).toHaveCount(1);
   await expect(page.locator('.filter-note')).toContainText('only this graph is shown');
+});
+
+test('a corpus narrows by section, and a link to a section opens it', async ({page}) => {
+  const essay = {apiVersion:'bibo.chthonios.org/v1', kind:'Article', namespace:'book', name:'essay'};
+  const key = name => 'bibo.chthonios.org/v1/book/DocumentPart/' + name;
+  const part = (name, title) => ({apiVersion:essay.apiVersion, kind:'DocumentPart', metadata:{namespace:'book', name}, spec:{dcterms:{title, isPartOf:essay}}});
+  const from = (name, section) => ({...claim(name, 'g-book'), metadata:{namespace:'book', name, annotations:{'context.chthonios.org/source':key(section)}}});
+  const corpus = {...book, spec:{dcterms:{title:'The book', source:essay}}};
+  await serve(page, [corpus], false, [part('s01', 'Opening'), part('s02', 'Middle'), part('s03', 'End')], [from('one', 's01'), from('two', 's02'), claim('status', 'g-book')]);
+  await page.goto('/#profile=primary&ns=book&section=statements&view=list&graph=' + encodeURIComponent(PROV + '/book/Entity/g-book'));
+  await expect(page.locator('.entry small')).toHaveText(['Opening · one', 'Middle · two', 'book · status']);
+  const section = page.getByLabel('Section');
+  await expect(section.locator('option')).toHaveText(['Every section', 'Opening', 'Middle', 'End']);
+  await section.selectOption('Middle');
+  await expect(page.locator('.entry')).toHaveCount(1);
+  await expect(page.locator('.result-summary')).toContainText('of 1');
+  await page.reload();
+  await expect(section).toHaveValue(key('s02'));
+  await expect(page.locator('.entry small')).toHaveText(['Middle · two']);
+  await section.selectOption('End');
+  await expect(page.getByText('No claim in this corpus comes from this section.')).toBeVisible();
+  await section.selectOption('Every section');
+  await expect(page.locator('.entry')).toHaveCount(3);
 });
