@@ -17,7 +17,7 @@ export default {
   name: 'ResourceInspector',
   components: { VocabularyOverview, DocumentView, ResourceValue, ReadSection, RelationRows, EventRow, SourceURI },
   props: { reader: { type: Object, required: true }, resource: { type: Object, required: true }, initialTab: String, graphScope: Object },
-  emits: ['open', 'graph', 'tab'],
+  emits: ['open', 'graph', 'play', 'tab'],
   setup(props, { emit }) {
     const manifest = shallowRef(null), error = ref(''), missing = ref(false), loading = ref(false)
     const identity = computed(() => refKey(props.resource))
@@ -27,6 +27,7 @@ export default {
     const file = computed(() => props.resource.kind === 'Document' && props.resource.apiVersion === CORE)
     const graph = computed(() => props.resource.kind === 'Entity' || props.resource.name.startsWith('g-') ||
       refKey(props.graphScope) === identity.value || ['activity','reconciliation'].includes(tab.value))
+    const flow = computed(() => props.resource.kind === 'Flow' && props.resource.apiVersion === 'flow.chthonios.org/v1')
     const available = computed(() => tabs.filter(name => {
       if (name === 'similar') return statement.value
       if (name === 'activity' || name === 'reconciliation') return graph.value
@@ -69,7 +70,7 @@ export default {
     watch(() => [identity.value, props.reader, retry.value], load, { immediate: true })
     const vocabulary = computed(() => manifest.value && vocabularyGroups(manifest.value).length > 0)
     function openRelated(name) { emit('tab', name) }
-    return { vocabulary, manifest, error, missing, loading, identity, tab, current, parent, available, graph, file, statement, claim, quote,
+    return { vocabulary, manifest, error, missing, loading, identity, tab, current, parent, available, graph, flow, file, statement, claim, quote,
       discoverKinds, kindIndex, chosen, childQuery, listCatalog, addKinds, candidateDetails, rel, retry, openRelated, qualifiedKind, revisionOf, refOf, refKey, label, description, isRef }
   },
   template: `
@@ -116,6 +117,7 @@ export default {
             <DocumentView v-else-if="file" :resource="resource" :reader="reader" @open="$emit('open',$event)" />
             <template v-else>
               <SourceURI v-if="manifest?.spec?.bibo?.uri" :value="manifest.spec.bibo.uri" :reader="reader" :resource="resource" @open="$emit('open',$event)" />
+              <div v-if="flow && manifest" class="ins-actions"><button class="quiet" @click="$emit('play',resource)"><i aria-hidden="true" class="ph ph-play"></i>Play this flow</button></div>
               <div v-if="graph" class="ins-actions"><button @click="$emit('graph',resource)">Explore graph Statements</button></div>
               <VocabularyOverview v-if="vocabulary" :reader="reader" :resource="manifest" @open="$emit('open',$event)" @graph="$emit('graph',$event)" />
               <details v-if="vocabulary"><summary>All resource fields</summary><ResourceValue :value="manifest.spec" @open="$emit('open',$event)" /></details>

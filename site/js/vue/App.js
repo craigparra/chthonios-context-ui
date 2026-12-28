@@ -1,5 +1,6 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import Discover from './Discover.js';
+import FlowPlayer from './FlowPlayer.js';
 import { readDiscovery } from '../service/discovery.js';
 import Graph from './Graph.js';
 import NamespaceOverview from './NamespaceOverview.js';
@@ -39,7 +40,7 @@ const intro = {
 };
 
 export default {
-  components: { Discover, NamespaceOverview, GraphView: Graph, ResourceInspector: Inspector },
+  components: { Discover, FlowPlayer, NamespaceOverview, GraphView: Graph, ResourceInspector: Inspector },
   setup() {
     const client = inject('client'), auth = inject('auth'), reader = inject('reader');
     reader.client = client;
@@ -76,6 +77,7 @@ export default {
     const selectedKey = computed(() => route.value.ref);
     const selected = computed(() => parseKey(selectedKey.value));
     const profile = computed(() => Object.hasOwn(profiles, route.value.profile) ? profiles[route.value.profile] : null);
+    const playing = computed(() => section.value === 'play' && Boolean(ns.value && route.value.flow && profile.value));
     const isStatements = computed(() => section.value === 'statements' || (section.value === 'kind' && route.value.version === CONTEXT && route.value.kind === 'Statement'));
     const title = computed(() => {
       if (graph.value) return graphTitle.value || graph.value.name;
@@ -87,6 +89,9 @@ export default {
     const sectionHref = (key, scope = ns.value) => routeHref({profile: route.value.profile, ns: scope, section:key});
     const openRef = (resource) => { location.hash = href({ref:refKey(resource), tab:null}); menu.value = false; };
     const openGraph = (resource) => { location.hash = routeHref({profile:route.value.profile,ns:resource.namespace,section:'statements',graph:refKey(resource),view:'graph'}); };
+    const openPlayer = (resource) => { location.hash = routeHref({profile:route.value.profile,ns:resource.namespace,section:'play',flow:resource.name}); };
+    const flowHref = computed(() => routeHref({profile:route.value.profile,ns:ns.value,section:'kind',version:'flow.chthonios.org/v1',kind:'Flow',
+      ref:refKey({apiVersion:'flow.chthonios.org/v1',kind:'Flow',namespace:ns.value,name:route.value.flow})}));
     const hasNext = computed(() => page.value.next != null);
     const offset = computed(() => Math.max(0, Number(route.value.offset) || 0));
     const pageSize = computed(() => {
@@ -156,7 +161,7 @@ export default {
           if (!controller.signal.aborted) page.value = { discovery };
           return;
         }
-        if (r.section === 'overview' && r.ns) return;
+        if ((r.section === 'overview' && r.ns) || playing.value) return;
         let result;
         if (r.graph && !graph.value) throw new Error('Invalid graph reference in this link.');
         if (graph.value) {
@@ -284,7 +289,7 @@ export default {
     }
     onMounted(() => { window.addEventListener('hashchange', syncRoute); window.addEventListener('keydown', keys); });
     onBeforeUnmount(() => {request?.abort(); auth.clear(); window.removeEventListener('hashchange',syncRoute);window.removeEventListener('keydown',keys);});
-    return {waking,notice,route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
+    return {playing,openPlayer,flowHref,waking,notice,route,section,sections,globalSections,scopedSections,intro,profiles,profile,ns,graph,selected,isStatements,title,
       corpus,corpusWarning,graphHref,topicLabel,
       rows,page,pending,failure,epoch,signedIn,fullGraph,pageSize,graphLoadProgress,dialog,prompt,menu,username,password,modal,firstInput,searchInput,inspectorRoot,listRoot,search,field,appearance,reader,
       href,selectTab,sectionHref,rowHref,sourceKinds,documentType,nextHref,previousHref,openRef,openGraph,graphInfo,closeDialog,finishPrompt,logout,setProfile,refresh,find,clearFind,offset,hasNext,loadFullGraph,setPageSize,showCurrentPage,
