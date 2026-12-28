@@ -239,9 +239,12 @@ test('a flow that cannot be outlined says why, and can be tried again', async ({
 test('a phone shows it all without scrolling sideways, and the menu opens from the button', async ({page}) => {
   await page.setViewportSize({width:380, height:780});
   const seen = await open(page, 'context-flows-loan/loan-approval');
+  // The form comes first, and the graph is brought into view when it runs.
+  await expect(field(page, 'age')).toBeInViewport();
   await loan(page);
   await run(page);
   await expect(outcome(page)).toHaveText('Handed off to credit-officer', {timeout:10000});
+  await expect(outcome(page)).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(380);
   await page.setViewportSize({width:1280, height:820});
   await expect(page.getByRole('navigation', {name:'Library'})).toBeHidden();

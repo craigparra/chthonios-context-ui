@@ -11,7 +11,7 @@ npm ci
 npm start
 ```
 
-Open [Context reader](http://127.0.0.1:4173/). The local profile connects to `http://localhost:8080/iac`. Use the endpoint selector in the header to switch configured profiles. Set `PORT` to run the development server on another port.
+Open [Context reader](http://127.0.0.1:4173/). The local profile connects to `http://localhost:8080/iac`. Use the endpoint selector in the header to switch configured profiles. On a local host there is also **Demo stack**, at `http://127.0.0.1:18080/iac`. Set `PORT` to run the development server on another port.
 
 ## Deploy
 
@@ -39,6 +39,21 @@ Filter the map by topic or namespace. **Read index** opens the linked document i
 - **Reconciliation** shows the graph’s linked baselines and comparison records. Follow document references to their source revisions and claims. Ingestion, rescoring and review decisions remain in the agent workflow.
 - Copy the address bar to share the current profile, scope, page, selection and inspector tab. Press `/` to focus collection search and Escape to dismiss the inspector or dialog.
 
+## Playing a flow
+
+Open a `Flow` in its namespace's **Resources** and choose **Play this flow**. The player shows what a flow does with one input, step by step. The server needs the `flow` vocabulary with its `outline` and `trace` verbs, and the flow service that answers them.
+
+1. Fill in what goes in. The form follows the type of the flow's start node, and an example fills it when the node has any.
+2. Choose **Run it**. Each step shows what a node was given, what it gave, and which guards held. Use the buttons, the timeline, or the left and right arrow keys and space.
+3. When the flow asks for something it can't compute, it pauses. Type the answer, or fill in an example and accept it. Several questions can wait at once, in any order. **Take back** undoes an answer.
+
+- The server runs the flow and checks every answer. The reader evaluates nothing, and shows the server's reason when it refuses.
+- Moving through the steps sends nothing. Each answer asks the server for the whole run again.
+- The input, the answers and the step are kept in the browser, for each flow of each server, until you choose **Clear**. Don't type secrets into a form.
+- If the stored flow changes, the player says so and starts again with the same input.
+
+The reader sends three POST requests: `similar` on a Statement, and `outline` and `trace` on a Flow. None changes anything on the server.
+
 ## Verify
 
 ```sh
@@ -47,7 +62,7 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-The tests use local fixtures and mocked IAC responses. They cover authentication, resource identity, graph mapping, documents, history and browser navigation. The browser suite runs against the static development server. The [design](docs/superpowers/specs/2026-12-11-context-ui-design.md) documents how the reader maps those views to Chthonios resources.
+The tests use local fixtures and mocked IAC responses. They cover authentication, resource identity, graph mapping, documents, history, browser navigation and the flow player. `node scripts/record-flows.js` records the player's fixture again from a server that holds the example flows. The browser suite runs against the static development server. The [design](docs/superpowers/specs/2026-12-11-context-ui-design.md) documents how the reader maps those views to Chthonios resources.
 
 ## License
 

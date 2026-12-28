@@ -141,7 +141,7 @@ export default {
     async function begin() {
       const {ok, value} = readDraft(start.value.in, draft.value);
       if (!ok) return focusWrong();
-      if (await run('input', value, [])) { drafts.clear(); root.value?.focus({preventScroll: true}); }
+      if (await run('input', value, [])) { drafts.clear(); root.value?.focus(); }
     }
     async function answer() {
       const one = question.value, {schema, draft: typed, example} = form.value, {ok, value} = readDraft(schema, typed);
@@ -149,7 +149,7 @@ export default {
       const from = example && same(value, readDraft(schema, draftOf(schema, example)).value) ? 'example' : 'person';
       if (await run('answer', input.value, withAnswer(answers.value, one, value, from))) {
         drafts.delete(stringify([one.key, one.in]));
-        root.value?.focus({preventScroll: true});
+        root.value?.focus();
       }
     }
     const takeBack = gone => run('answers', input.value, answers.value.filter(one => one !== gone));
