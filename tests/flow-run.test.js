@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { parse, stringify } from '../site/js/flow/json.js';
+import { firstChange, grouped, store, unused, withAnswer } from '../site/js/flow/run.js';
+
+const flows = JSON.parse(await readFile(new URL('./fixtures/flows.json', import.meta.url)));
+const corpus = flows['context-flows/corpus-check'].traces.map(t => t.reply);
+const pending = (key, input) => ({key, in:input});
+
+test('an answer replaces the one to the same question, and only that', () => {
+  let answers = withAnswer([], pending('f/a', {x:1,y:2}), 'one', 'person');
+  answers = withAnswer(answers, pending('f/a', {x:2}), 'two', 'example');
+  answers = withAnswer(answers, pending('f/a', {y:2,x:1}), 'three', 'person');
+  assert.deepEqual(answers.map(a => a.out).sort(), ['three', 'two']);
+  assert.deepEqual(grouped(answers), {'f/a':[{in:{x:2},out:'two'},{in:{y:2,x:1},out:'three'}]});
+  assert.equal(stringify(grouped(withAnswer([], pending('__proto__', 1), 2, 'person'))), '{"__proto__":[{"in":1,"out":2}]}');
+});
+
+test('the first visit that a new trace changes', () => {
+  const [asked, two] = corpus;
+  assert.deepEqual(firstChange(asked, two), {id:asked.visits[0].id, redrawn:false});
+  assert.equal(firstChange(two, two), null);
+  assert.deepEqual(firstChange(null, two), {id:two.visits[0].id, redrawn:false});
+  const visits = [{id:'0',out:1,to:'b'},{id:'1',node:'b',out:2}];
+  assert.deepEqual(firstChange({visits}, {visits:[visits[0], {id:'1',node:'b',out:3}]}), {id:'1', redrawn:true});
+  // A visit that is no longer reached changes where the run stood before it.
+  assert.deepEqual(firstChange({visits}, {visits:[visits[0]]}), {id:'0', redrawn:true});
+  assert.deepEqual(firstChange({visits:[visits[0]]}, {visits}), {id:'1', redrawn:false});
+});
+
+test('an answer that no visit asks for is unused', () => {
+  const trace = {visits:[{id:'0',flow:'f',node:'a',in:{x:1}}]};
+  assert.equal(unused({key:'f/a',in:{x:1}}, trace), false);
+  assert.equal(unused({key:'f/a',in:{x:2}}, trace), true);
+  assert.equal(unused({key:'f/b',in:{x:1}}, trace), true);
+  // Which visit calls an interface isn't in a trace once it is answered.
+  assert.equal(unused({key:'hash.sha256',in:{data:''}}, trace), false);
+});
+
+test('a run is saved for its server and its flow, digit for digit', () => {
+  const kept = new Map();
+  const storage = {getItem:k => kept.get(k) ?? null, setItem:(k,v) => kept.set(k,v), removeItem:k => kept.delete(k)};
+  const ref = {namespace:'acme',name:'loan'}, mine = store(storage, 'http://a/iac/', ref);
+  assert.equal(mine.load(), null);
+  const run = {graph:'g', input:parse('{"n":12345678901234567890}'), answers:[{key:'f/a',in:1,out:2,from:'person'}], beat:3};
+  mine.save(run);
+  assert.equal(stringify(mine.load()), stringify(run));
+  assert.equal(store(storage, 'http://b/iac/', ref).load(), null);
+  assert.equal(store(storage, 'http://a/iac/', {...ref,name:'other'}).load(), null);
+  mine.clear();
+  assert.equal(mine.load(), null);
+});
+
+test('a storage that fails or holds rubbish is an empty one', () => {
+  const broken = () => { throw new Error('denied'); };
+  const none = store({getItem:broken,setItem:broken,removeItem:broken}, 'b', {namespace:'n',name:'f'});
+  none.save({graph:'g',input:1,answers:[],beat:0}); none.clear();
+  assert.equal(none.load(), null);
+  assert.equal(store(undefined, 'b', {namespace:'n',name:'f'}).load(), null);
+  for (const rubbish of ['{', 'null', '[]', '{"graph":"g"}', '{"graph":"g","input":1,"answers":[{}],"beat":0}']) {
+    assert.equal(store({getItem:() => rubbish}, 'b', {namespace:'n',name:'f'}).load(), null, rubbish);
+  }
+});
