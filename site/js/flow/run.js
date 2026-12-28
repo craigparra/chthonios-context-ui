@@ -12,16 +12,17 @@ export function grouped(answers) {
   return Object.fromEntries(keys.map(key => [key, answers.filter(answer => answer.key === key).map(({in: asked, out}) => ({in: asked, out}))]));
 }
 
-// The first visit that a new trace changes. It is redrawn when it had already given its output: a node that waits for more
-// was never done.
+// The first visit that a new trace changes, and the first of those that had already been done, which a person may have
+// watched. A visit that waited, for an answer or for more places to gather, was never done.
 export function firstChange(before, after) {
   const old = new Map((before?.visits ?? []).map(visit => [visit.id, visit]));
-  const visit = after.visits.find(one => !same(one, old.get(one.id)));
-  if (visit) {
-    const out = old.get(visit.id)?.out;
-    return {id: visit.id, redrawn: out !== undefined && out?.tag !== 'Wait'};
-  }
-  return after.visits.length < old.size ? {id: after.visits.at(-1).id, redrawn: true} : null;
+  const waited = new Set((before?.pending ?? []).flatMap(pending => pending.visits));
+  const differ = after.visits.filter(visit => !same(visit, old.get(visit.id)));
+  const done = visit => visit?.out !== undefined && visit.out?.tag !== 'Wait' && !waited.has(visit.id);
+  if (differ.length) return {id: differ[0].id, redrawn: differ.find(visit => done(old.get(visit.id)))?.id ?? null};
+  if (after.visits.length >= old.size) return null;
+  const {id} = after.visits.at(-1);
+  return {id, redrawn: id};
 }
 
 // An answer to a node that no visit asks any more. A trace doesn't say which visit an answered interface was called by.

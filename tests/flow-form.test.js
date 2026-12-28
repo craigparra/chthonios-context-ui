@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { draftOf, fieldNames, hint, readDraft, shape } from '../site/js/flow/form.js';
+import { draftOf, fieldNames, hint, readDraft, shape, typedSoFar } from '../site/js/flow/form.js';
 import { parse, same, stringify } from '../site/js/flow/json.js';
 
 const flows = JSON.parse(await readFile(new URL('./fixtures/flows.json', import.meta.url)));
@@ -28,6 +28,9 @@ test('whole numbers hold their range, and a long one is sent as text', () => {
   assert.match(typed(small, '300').error, /0 to 255/);
   gives(int, '-42', -42);
   gives(int, '9007199254740991', 9007199254740991);
+  // Lean reads a number up to 2^53 itself, and text only beyond it.
+  gives(int, '9007199254740992', 9007199254740992);
+  gives(int, '-9007199254740992', -9007199254740992);
   gives(int, '9007199254740993', '9007199254740993');
   gives(int, '007', 7);
   // The client keeps the digits of a schema's limits, so the greatest UInt64 is held to exactly.
@@ -104,6 +107,26 @@ test('an optional value is left out, or is what is typed', () => {
   assert.equal(draftOf(schema, {moment:'2026-12-28'}).fields.moment.on, true);
   const alone = schema.properties.moment;
   assert.deepEqual(readDraft(alone, draftOf(alone)), {ok:true, value:null});
+});
+
+test('a field named as an object already has it is only what was given', () => {
+  const names = ['constructor', 'toString', '__proto__'];
+  const schema = {type:'object', required:[], 'x-order':names, properties:Object.fromEntries(names.map(name => [name, {anyOf:[text(), {type:'null'}]}]))};
+  assert.equal(stringify(readDraft(schema, draftOf(schema, {})).value), '{}');
+  assert.equal(stringify(readDraft(schema, draftOf(schema, JSON.parse('{"constructor":"a","__proto__":"b"}'))).value), '{"constructor":"a","__proto__":"b"}');
+});
+
+test('what is typed so far can be put into a form of another type', () => {
+  const old = record({n:int, day:text({format:'date'}), list:{type:'array',items:int}, pick:{oneOf:[record({tag:{const:'A'},value:int}), record({tag:{const:'B'}})]}, flag:{type:'boolean'}, any:{}});
+  const draft = draftOf(old, {n:1, list:[1]});
+  draft.fields.n.text = 'lots'; draft.fields.pick.choose('A'); draft.fields.pick.inner.text = '7'; draft.fields.any.text = '{"a":1.0}';
+  const wider = {...old, properties:{...old.properties, more:text()}, 'x-order':[...old['x-order'], 'more']};
+  const again = draftOf(wider, typedSoFar(old, draft));
+  assert.equal(again.fields.n.text, 'lots');
+  assert.equal(again.fields.list.rows[0].inner.text, '1');
+  assert.equal(again.fields.pick.inner.text, '7');
+  assert.equal(again.fields.flag.text, '');
+  assert.equal(again.fields.any.text, '{"a":1.0}');
 });
 
 test('every wrong field is marked, in the order they were declared', () => {

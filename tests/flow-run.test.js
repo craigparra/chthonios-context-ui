@@ -17,16 +17,24 @@ test('an answer replaces the one to the same question, and only that', () => {
   assert.equal(stringify(grouped(withAnswer([], pending('__proto__', 1), 2, 'person'))), '{"__proto__":[{"in":1,"out":2}]}');
 });
 
-test('the first visit that a new trace changes', () => {
+test('the first visit that a new trace changes, and the first that was already done', () => {
   const [asked, two] = corpus;
-  assert.deepEqual(firstChange(asked, two), {id:asked.visits[0].id, redrawn:false});
+  assert.deepEqual(firstChange(asked, two), {id:asked.visits[0].id, redrawn:null});
   assert.equal(firstChange(two, two), null);
-  assert.deepEqual(firstChange(null, two), {id:two.visits[0].id, redrawn:false});
+  assert.deepEqual(firstChange(null, two), {id:two.visits[0].id, redrawn:null});
   const visits = [{id:'0',out:1,to:'b'},{id:'1',node:'b',out:2}];
-  assert.deepEqual(firstChange({visits}, {visits:[visits[0], {id:'1',node:'b',out:3}]}), {id:'1', redrawn:true});
+  assert.deepEqual(firstChange({visits}, {visits:[visits[0], {id:'1',node:'b',out:3}]}), {id:'1', redrawn:'1'});
   // A visit that is no longer reached changes where the run stood before it.
-  assert.deepEqual(firstChange({visits}, {visits:[visits[0]]}), {id:'0', redrawn:true});
-  assert.deepEqual(firstChange({visits:[visits[0]]}, {visits}), {id:'1', redrawn:false});
+  assert.deepEqual(firstChange({visits}, {visits:[visits[0]]}), {id:'0', redrawn:'0'});
+  assert.deepEqual(firstChange({visits:[visits[0]]}, {visits}), {id:'1', redrawn:null});
+});
+
+test('a gather that went on without an answer is redrawn by it, and one that waited is not', () => {
+  const lane = out => ({id:'0#1/0',node:'x',...(out && {out})}), gather = tag => ({id:'1',node:'g',out:{tag}});
+  assert.deepEqual(firstChange({visits:[lane(), gather('One')]}, {visits:[lane(5), gather('Two')]}), {id:'0#1/0', redrawn:'1'});
+  assert.deepEqual(firstChange({visits:[lane(), gather('Wait')]}, {visits:[lane(5), gather('Two')]}), {id:'0#1/0', redrawn:null});
+  // A visit whose guard waited for a call had its output already, but it was the one being asked about.
+  assert.deepEqual(firstChange({pending:[{visits:['0']}], visits:[{id:'0',out:1,guards:[null]}]}, {visits:[{id:'0',out:1,guards:[true]}]}), {id:'0', redrawn:null});
 });
 
 test('an answer that no visit asks for is unused', () => {

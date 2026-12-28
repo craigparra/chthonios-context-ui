@@ -1,7 +1,8 @@
 import { computed, useId } from 'vue';
 import { caseOf, fieldNames, hint, innerOf, readDraft, shape } from '../flow/form.js';
 
-const multiline = schema => shape(schema) === 'json';
+// Text may hold lines, so it can't be typed into one.
+const multiline = schema => shape(schema) === 'json' || (schema.type === 'string' && !schema.format && !schema.contentEncoding);
 const small = schema => ['scalar', 'bool'].includes(shape(schema)) && hint(schema) !== '' && !schema.contentEncoding && schema.format !== 'uri' && schema.format !== 'uuid';
 
 // One field of a form, and those inside it. What a person types is kept in the draft.
@@ -29,14 +30,14 @@ export default {
       <select v-if="kind==='bool'" :id="id" v-model="draft.text" :aria-invalid="draft.error ? 'true' : null" :aria-describedby="about">
         <option value="">Choose…</option><option value="true">yes</option><option value="false">no</option>
       </select>
-      <textarea v-else-if="kind==='json'" :id="id" v-model="draft.text" rows="3" spellcheck="false" :aria-invalid="draft.error ? 'true' : null" :aria-describedby="about" @blur="check"></textarea>
+      <textarea v-else-if="multiline(schema)" :id="id" v-model="draft.text" :rows="kind==='json' ? 3 : 1" :class="{code:kind==='json'}" spellcheck="false" :aria-invalid="draft.error ? 'true' : null" :aria-describedby="about" @blur="check"></textarea>
       <input v-else-if="kind==='scalar'" :id="id" v-model="draft.text" autocomplete="off" spellcheck="false" :aria-invalid="draft.error ? 'true' : null" :aria-describedby="about" @blur="check">
       <template v-else-if="kind==='optional'">
         <SchemaField v-if="draft.on" :schema="inner" :draft="draft.inner" :label="label" top></SchemaField>
         <button type="button" class="link" @click="draft.on=!draft.on">{{ draft.on ? 'Leave it out' : 'Give one' }}<span class="sr"> for {{ label }}</span></button>
       </template>
       <template v-else-if="kind==='union'">
-        <div class="cases"><button v-for="tag in cases" :key="tag" type="button" :aria-pressed="tag===draft.tag" @click="tag===draft.tag || draft.choose(tag)">{{ tag }}</button></div>
+        <div class="cases"><button v-for="tag in cases" :key="tag" type="button" :aria-pressed="tag===draft.tag" :aria-describedby="about" @click="tag===draft.tag || draft.choose(tag)">{{ tag }}</button></div>
         <div v-if="draft.inner" class="nested"><SchemaField :key="draft.tag" :schema="inner" :draft="draft.inner" :label="draft.tag" top></SchemaField></div>
       </template>
       <div v-else-if="kind==='record'" :class="{paired, nested:!top}">
@@ -44,7 +45,7 @@ export default {
       </div>
       <template v-else>
         <div v-for="(row,i) in draft.rows" :key="row.id" class="row-item">
-          <div><input v-if="kind==='map'" v-model="row.key" class="key" placeholder="key" :aria-label="'Key '+(i+1)+' of '+label">
+          <div><textarea v-if="kind==='map'" v-model="row.key" rows="1" class="key" placeholder="key" :aria-label="'Key '+(i+1)+' of '+label"></textarea>
             <SchemaField :schema="inner" :draft="row.inner" :label="label+' '+(i+1)" class="bare"></SchemaField></div>
           <button type="button" class="icon-btn" :aria-label="'Remove '+label+' '+(i+1)" @click="draft.remove(row)"><i aria-hidden="true" class="ph ph-x"></i></button>
         </div>

@@ -37,6 +37,7 @@ let rows = 0;
 
 // A saved value may be of a type the flow no longer has. What doesn't fit is left empty.
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value) && !isRaw(value) ? value : null;
+const own = (value, name) => plain(value) && Object.hasOwn(value, name) ? value[name] : undefined;
 const typedText = value => value == null || (typeof value === 'object' && !isRaw(value)) ? '' : text(value);
 
 export function draftOf(schema, value) {
@@ -58,7 +59,7 @@ export function draftOf(schema, value) {
     }
     case 'record':
       return Object.assign(draft, {fields: Object.fromEntries(fieldNames(schema).map(name =>
-        [name, draftOf(schema.properties[name], plain(value)?.[name])]))});
+        [name, draftOf(schema.properties[name], own(value, name))]))});
     case 'list': case 'map': {
       const inner = schema.items ?? schema.additionalProperties;
       const row = (held, key = '') => ({id: ++rows, key, inner: draftOf(inner, held)});
@@ -94,13 +95,16 @@ const formats = {
 };
 const base64 = /^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
+const LARGEST = 2n ** 53n;
+
 function readScalar(schema, given) {
   const typed = given.trim(), integer = integerOf(schema);
   if (integer) {
     if (!/^-?\d+$/.test(typed)) wrong('Give a whole number');
     const whole = BigInt(typed);
     if (integer.maximum != null && (whole < BigInt(text(integer.minimum)) || whole > BigInt(text(integer.maximum)))) wrong('Give ' + hint(schema));
-    return Number.isSafeInteger(Number(whole)) ? Number(whole) : String(whole);
+    // Lean reads a number up to 2^53 either way, and text beyond it.
+    return whole >= -LARGEST && whole <= LARGEST ? Number(whole) : String(whole);
   }
   if (numberOf(schema)) {
     if (wordsOf(schema).includes(typed)) return typed;
@@ -151,6 +155,19 @@ function inside(schema, draft) {
     if (error instanceof Inner) throw error;
     draft.error = error.message;
     throw new Inner();
+  }
+}
+
+// What is in a draft whether or not it is right, to put into another form.
+export function typedSoFar(schema, draft) {
+  switch (shape(schema)) {
+    case 'optional': return draft.on ? typedSoFar(innerOf(schema), draft.inner) : undefined;
+    case 'union': return draft.tag ? {tag: draft.tag, ...(draft.inner && {value: typedSoFar(caseOf(schema, draft.tag).properties.value, draft.inner)})} : undefined;
+    case 'record': return Object.fromEntries(fieldNames(schema).map(name => [name, typedSoFar(schema.properties[name], draft.fields[name])]));
+    case 'list': return draft.rows.map(row => typedSoFar(schema.items, row.inner));
+    case 'map': return Object.fromEntries(draft.rows.map(row => [row.key, typedSoFar(schema.additionalProperties, row.inner)]));
+    case 'json': try { return parse(draft.text); } catch { return draft.text || undefined; }
+    default: return draft.text === '' ? undefined : draft.text;
   }
 }
 

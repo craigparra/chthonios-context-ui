@@ -189,6 +189,8 @@ test('a flow that changes while it is played is never drawn as a mixture', async
   await page.reload();
   await expect(page.getByText('This flow has changed since you ran it.')).toBeVisible();
   await expect(field(page, 'corpus')).toHaveValue('handbook');
+  await page.reload();
+  await expect(field(page, 'corpus')).toHaveValue('handbook');
   expect(seen.errors).toEqual([]);
 });
 
@@ -202,7 +204,7 @@ test('an answer that changes a step already shown goes back to it, and says so',
     onTrace:async (route, body) => { await route.fulfill({json:reply(Object.keys(body.answers).length ? 'More' : 'Done')}); return true; }});
   await you(page).getByLabel('Input', {exact:true}).fill('1');
   await run(page);
-  await expect(outcome(page)).toContainText('Paused', {timeout:10000});
+  await expect(outcome(page)).toHaveText('Ended at b: Done. One answer could still change this', {timeout:10000});
   await you(page).getByRole('button', {name:'Done', exact:true}).click();
   await you(page).getByRole('button', {name:'Answer', exact:true}).click();
   await expect(page.getByText('That answer changed an earlier step, so you are back at it.')).toBeVisible();
@@ -253,4 +255,145 @@ test('a phone shows it all without scrolling sideways, and the menu opens from t
   await page.getByRole('link', {name:'Overview'}).click();
   await expect(page.getByRole('heading', {level:1, name:'context-flows-loan'})).toBeVisible();
   expect(seen.errors).toEqual([]);
+});
+
+// A made-up flow: an each over what goes in, whose runs each ask x, and a gather that goes on with what it has.
+const done = {type:'object',required:['tag'],properties:{tag:{const:'Done'}}};
+const spread = {graph:'g', flow:'race', flows:[
+  {name:'race',start:'a',provided:[],nodes:[{name:'a',kind:'function',examples:[],in:{type:'string'},out:{oneOf:[done]}},{name:'g',kind:'function',examples:[],gathers:'go',ends:['None','Some','Every'],in:{},out:{}}],edges:[{name:'go',from:'a',to:'g',case:'Done',via:'one',each:'in'}]},
+  {name:'one',start:'x',provided:[],nodes:[{name:'x',kind:'effect',examples:[],in:{type:'integer'},out:{oneOf:[done,{...done,properties:{tag:{const:'Failed'}}}]},ends:['Done','Failed']}],edges:[]}]};
+function race(count, body) {
+  const given = flat(body.answers), out = i => given.find(one => one.in === i)?.out, open = [];
+  const visits = [{id:'0',flow:'race',node:'a',in:body.input,out:{tag:'Done'},edge:'go',to:'g'}];
+  for (let i = 0; i < count; i++) {
+    visits.push({id:`0#${i}/0`,parent:'0',element:i,flow:'one',node:'x',in:i,...(out(i) && {out:out(i)})});
+    if (!out(i)) open.push({key:'one/x',flow:'one',node:'x',visits:[`0#${i}/0`],in:i,answer:spread.flows[1].nodes[0].out,examples:[]});
+  }
+  const tag = open.length === count ? 'None' : open.length ? 'Some' : 'Every';
+  visits.push({id:'1',flow:'race',node:'g',in:null,out:{tag}});
+  return {graph:'g', visits, rest:{ended:'g',case:tag}, at:'1', pending:open};
+}
+const openRace = (page, count, hold) => open(page, 'context-flows-loan/loan-approval', {onOutline:() => spread,
+  onTrace:async (route, body) => { await hold?.(body); await route.fulfill({json:race(count, body)}).catch(() => {}); return true; }});
+const fast = page => it(page).getByLabel('Speed').selectOption('Fast');
+const give = async (page, tag = 'Done') => {
+  await you(page).getByRole('button', {name:tag, exact:true}).click();
+  await you(page).getByRole('button', {name:'Answer', exact:true}).click();
+};
+
+test('a run that ended with a question open says both, and an answer that changes its end says so', async ({page}) => {
+  await openRace(page, 2);
+  await fast(page);
+  await you(page).getByLabel('Input', {exact:true}).fill('go');
+  await run(page);
+  await expect(outcome(page)).toHaveText('Ended at g: None. 2 answers could still change this', {timeout:10000});
+  await give(page);
+  await expect(page.getByText('That answer changed an earlier step, so you are back at it.')).toBeVisible();
+  await expect(it(page).getByRole('heading', {name:'g', exact:true})).toBeVisible();
+  await expect(outcome(page)).toHaveText('Ended at g: Some. One answer could still change this');
+  await give(page);
+  await expect(outcome(page)).toHaveText('Ended at g: Every');
+});
+
+test('many questions are a list to pick from, and the next one follows an answer', async ({page}) => {
+  await openRace(page, 199);
+  await fast(page);
+  await you(page).getByLabel('Input', {exact:true}).fill('go');
+  await run(page);
+  const pick = you(page).getByLabel('Question', {exact:true});
+  await expect(pick).toBeVisible({timeout:10000});
+  await expect(you(page).getByRole('button', {name:'Answer', exact:true})).toBeInViewport();
+  await pick.selectOption({index:120});
+  await expect(you(page).locator('.asking .scalar')).toHaveText('120');
+  await give(page);
+  await expect(you(page).locator('.asking .scalar')).toHaveText('121', {timeout:10000});
+});
+
+for (const [name, act] of [
+  ['Clear', async page => { await you(page).getByRole('button', {name:'Clear'}).click(); await you(page).getByLabel('Input', {exact:true}).fill('new'); }],
+  ['Change it', async page => { await you(page).getByRole('button', {name:'Change it'}).click(); await you(page).getByLabel('Input', {exact:true}).fill('new'); }],
+]) test(`${name} while an answer is on its way drops the reply`, async ({page}) => {
+  const gate = Promise.withResolvers();
+  await openRace(page, 2, body => flat(body.answers).length ? gate.promise : null);
+  await fast(page);
+  await you(page).getByLabel('Input', {exact:true}).fill('go');
+  await run(page);
+  await expect(you(page).getByRole('button', {name:'Answer', exact:true})).toBeVisible({timeout:10000});
+  await give(page);
+  // Nothing else can be typed into a question whose answer is on its way.
+  await expect(you(page).getByRole('button', {name:'Failed', exact:true})).toBeDisabled();
+  await act(page);
+  gate.resolve();
+  await page.waitForTimeout(300);
+  await expect(you(page).getByLabel('Input', {exact:true})).toHaveValue('new');
+  const saved = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('chthonios.flow')).map(([, v]) => JSON.parse(v)));
+  expect(saved.map(one => one.answers)).toEqual(name === 'Clear' ? [] : [[]]);
+  if (name === 'Change it') {
+    await you(page).getByRole('button', {name:'Keep the run'}).click();
+    await expect(you(page).getByRole('button', {name:'Done', exact:true})).toHaveAttribute('aria-pressed', 'true');
+  }
+});
+
+test('a flow that changes before a run keeps what is typed, wrong or right', async ({page}) => {
+  let changed = false;
+  const flow = 'context-flows-loan/loan-approval';
+  await open(page, flow, {onOutline: () => ({...flows[flow].outline, ...(changed && {graph:'new'})}),
+    onTrace: async (route, body, found) => { if (!changed) return false; await route.fulfill({json:{...found.reply, graph:'new'}}); return true; }});
+  await loan(page);
+  changed = true;
+  await run(page);
+  await expect(page.getByText('This flow has changed since you ran it.')).toBeVisible();
+  await field(page, 'age').fill('oops');
+  await page.getByRole('button', {name:'Start again'}).click();
+  await expect(page.getByText('This flow has changed since you ran it.')).toHaveCount(0);
+  await expect(field(page, 'age')).toHaveValue('oops');
+  await expect(field(page, 'amount')).toHaveValue('60000');
+});
+
+test('text keeps its lines', async ({page}) => {
+  const seen = await open(page, 'context-flows-echo/echo-text', {onTrace: async (route, body, found) => {
+    await route.fulfill({json:flows['context-flows-echo/echo-text'].traces[0].reply}); return true; }});
+  await field(page, 'text').fill('one\ntwo\n\nfour');
+  await run(page);
+  await expect(it(page).getByText(/^step/)).toBeVisible();
+  expect(seen.traces[0].input.text).toBe('one\ntwo\n\nfour');
+});
+
+test('a saved run that cannot be brought back is kept until it can', async ({page}) => {
+  let down = false;
+  const seen = await open(page, 'context-flows/corpus-check', {onTrace: async route => { if (down) await route.abort(); return down; }});
+  seen.errors = [];
+  await fast(page);
+  await field(page, 'corpus').fill('handbook');
+  await run(page);
+  await accept(page);
+  await expect(outcome(page)).toHaveText('Paused: 2 answers are needed', {timeout:15000});
+  down = true;
+  await page.reload();
+  await expect(you(page).getByRole('alert')).toContainText("Your last run couldn't be brought back.");
+  await expect(you(page).getByRole('button', {name:'Run it'})).toHaveCount(0);
+  down = false;
+  await you(page).getByRole('button', {name:'Try again'}).click();
+  await expect(you(page).getByText('from an example')).toHaveCount(1);
+  await expect(outcome(page)).toHaveText('Paused: 2 answers are needed');
+});
+
+test('an answer with nothing chosen is said and focused, and space in the step scrolls it', async ({page}) => {
+  await open(page, 'context-flows/corpus-check');
+  await field(page, 'corpus').fill('handbook');
+  await run(page);
+  await you(page).getByRole('button', {name:'Answer', exact:true}).click();
+  const first = you(page).getByRole('button', {name:'Listed', exact:true});
+  await expect(first).toBeFocused();
+  await expect(first).toHaveAccessibleDescription(/Choose one/);
+  // What is typed outlives a look at the input, in a run of one step too.
+  await first.click();
+  await you(page).getByLabel('check', {exact:true}).fill('mine');
+  await you(page).getByRole('button', {name:'Change it'}).click();
+  await you(page).getByRole('button', {name:'Keep the run'}).click();
+  await expect(you(page).getByLabel('check', {exact:true})).toHaveValue('mine');
+  await accept(page);
+  await expect(outcome(page)).toHaveText('Paused: 2 answers are needed', {timeout:15000});
+  await it(page).getByRole('group', {name:'This step'}).press('Space');
+  await expect(it(page).getByText('step 4 of 4')).toBeVisible();
 });

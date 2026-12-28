@@ -1,5 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-import { draftOf, readDraft } from '../flow/form.js';
+import { draftOf, readDraft, typedSoFar } from '../flow/form.js';
 import { same, stringify } from '../flow/json.js';
 import { findFlow, layout } from '../flow/layout.js';
 import { firstChange, grouped, store, unused, withAnswer } from '../flow/run.js';
@@ -9,7 +9,7 @@ import FlowStage from './FlowStage.js';
 import FlowStep from './FlowStep.js';
 import FlowValue, { brief } from './FlowValue.js';
 
-const PACE = 1500, MARKS = 60;
+const PACE = 1500, MARKS = 60, PILLS = 8;
 const CHANGED = 'This flow has changed since you ran it.';
 const localStore = () => { try { return localStorage; } catch { return undefined; } };
 
@@ -25,9 +25,9 @@ export default {
     const input = shallowRef(undefined), answers = shallowRef([]), draft = ref(null);
     const beat = ref(-1), selected = ref(null), asked = ref(0), editing = ref(true), forward = ref(false);
     const playing = ref(false), speed = ref(1), busy = ref(false), changed = ref(false), notice = ref('');
-    const fault = ref({at: '', message: '', refused: false}), root = ref(null), sideRoot = ref(null);
+    const fault = ref({at: '', message: '', refused: false}), unrestored = shallowRef(null), root = ref(null), sideRoot = ref(null);
     const drafts = new Map();
-    let controller = new AbortController(), timer;
+    let controller = new AbortController(), request = null, timer;
 
     const plan = computed(() => trace.value && schedule(trace.value));
     const last = computed(() => (plan.value?.total ?? 0) - 1);
@@ -47,17 +47,23 @@ export default {
       const at = plan.value.at(step);
       return {step, names: at.map(one => one.node).slice(0, 6).join(', '), asks: at.some(one => plan.value.waiting.has(one.id))};
     }));
+    // A gather may go on without every answer, so a run can be over with a question still open.
+    const paused = computed(() => pending.value.length > 0 && Boolean(trace.value.rest.unanswered || trace.value.rest.waiting));
     const outcome = computed(() => {
       if (!plan.value || editing.value || beat.value < last.value) return '';
-      const count = pending.value.length, {rest} = trace.value;
-      if (count) return `Paused: ${count === 1 ? 'one answer is' : count + ' answers are'} needed`;
+      const count = pending.value.length;
+      if (paused.value) return `Paused: ${count === 1 ? 'one answer is' : count + ' answers are'} needed`;
+      const open = count ? `. ${count === 1 ? 'One answer' : count + ' answers'} could still change this` : '';
+      return resting(trace.value.rest) + open;
+    });
+    function resting(rest) {
       if (rest.handedOff) return `Handed off to ${rest.handedOff}`;
       if (rest.ended) return `Ended at ${rest.ended}: ${rest.case}`;
       if (rest.waiting) return `${rest.waiting} waits for what was handed off`;
       if (rest.noEdge) return `Stopped at ${rest.noEdge}: no single edge fits`;
       if (rest.broken) return `Stopped at ${rest.broken}: a promise was broken`;
       return rest.outOfFuel ? 'Stopped: the run was too long' : 'At rest';
-    });
+    }
 
     // Each question keeps what is typed for it while a person looks at another.
     const form = computed(() => {
@@ -106,26 +112,38 @@ export default {
       if (step !== beat.value && !(waiting >= 0 && beat.value === last.value)) { stop(); forward.value = false; beat.value = step; }
     }
     function ask(index) { asked.value = index; selected.value = pending.value[index].visits[0]; clearFault(); }
+    // Drops the reply to a request that is on its way.
+    function cancel() { request?.abort(); request = null; busy.value = false; }
     const clearFault = () => { fault.value = {at: '', message: '', refused: false}; };
 
     // Traces a run and shows it. Nothing of the run on screen changes unless the server takes it.
-    async function run(at, nextInput, nextAnswers, {step} = {}) {
+    async function run(at, nextInput, nextAnswers, {step, answered} = {}) {
       if (busy.value) return false;
-      const {signal} = controller;
+      request = new AbortController();
+      const {signal} = request;
       busy.value = true; clearFault();
       try {
         const reply = await props.reader.trace(flow, nextInput, grouped(nextAnswers), signal);
         if (signal.aborted) return false;
         if (reply.graph !== outline.value.graph) { stop(); changed.value = true; return false; }
         const before = at === 'input' ? null : trace.value, change = firstChange(before, reply);
+        // After an answer comes the question that followed it, when it is still open.
+        const queue = answered ? [...pending.value.slice(asked.value + 1), ...pending.value.slice(0, asked.value)] : [];
+        const next = queue.map(one => reply.pending.findIndex(other => other.key === one.key && same(other.in, one.in))).find(index => index >= 0);
         stop();
-        input.value = nextInput; answers.value = nextAnswers; trace.value = reply;
-        editing.value = false; asked.value = 0; selected.value = null; notice.value = '';
+        if (at === 'input') drafts.clear();
+        else if (answered) drafts.delete(answered);
+        input.value = nextInput; answers.value = nextAnswers; trace.value = reply; unrestored.value = null;
+        editing.value = false; asked.value = next ?? 0; selected.value = null; notice.value = '';
         if (step != null) { move(step); return true; }
         if (before && change?.redrawn) notice.value = 'That answer changed an earlier step, so you are back at it.';
+        if (before && change?.redrawn) {
+          move(plan.value.beatOf(change.redrawn));
+          selected.value = change.redrawn;
+          return true;
+        }
         beat.value = change ? plan.value.beatOf(change.id) - 1 : last.value - 1;
-        if (before && change?.redrawn) move(beat.value + 1);
-        else play();
+        play();
         return true;
       } catch (error) {
         if (!signal.aborted) fault.value = {at, message: error.message, refused: error.status === 400};
@@ -137,20 +155,27 @@ export default {
 
     // Leaving a field may show or hide its message, which would move a button from under the pointer as it is pressed.
     const steady = event => { if (event.target.closest('button')) event.preventDefault(); };
-    const focusWrong = async () => { await nextTick(); sideRoot.value?.querySelector('[aria-invalid=true]')?.focus(); };
+    async function focusWrong() {
+      await nextTick();
+      sideRoot.value?.querySelector('.field-error')?.closest('.field').querySelector('input, select, textarea, button')?.focus();
+    }
+    // A form can't be typed into while its request is on its way. When it is refused, a person is put back where they were.
+    async function submit(...made) {
+      const focus = document.activeElement;
+      if (await run(...made)) { root.value?.focus(); return; }
+      await nextTick();
+      if (focus?.isConnected && document.activeElement === document.body) focus.focus();
+    }
     async function begin() {
       const {ok, value} = readDraft(start.value.in, draft.value);
       if (!ok) return focusWrong();
-      if (await run('input', value, [])) { drafts.clear(); root.value?.focus(); }
+      await submit('input', value, []);
     }
     async function answer() {
       const one = question.value, {schema, draft: typed, example} = form.value, {ok, value} = readDraft(schema, typed);
       if (!ok) return focusWrong();
       const from = example && same(value, readDraft(schema, draftOf(schema, example)).value) ? 'example' : 'person';
-      if (await run('answer', input.value, withAnswer(answers.value, one, value, from))) {
-        drafts.delete(stringify([one.key, one.in]));
-        root.value?.focus();
-      }
+      await submit('answer', input.value, withAnswer(answers.value, one, value, from), {answered: stringify([one.key, one.in])});
     }
     const takeBack = gone => run('answers', input.value, answers.value.filter(one => one !== gone));
     function offer(example) { form.value.draft = draftOf(form.value.schema, example); form.value.example = example; clearFault(); }
@@ -159,37 +184,50 @@ export default {
       if (example) draft.value = draftOf(start.value.in, example.in);
       event.target.value = '';
     }
-    function edit() { stop(); clearFault(); draft.value = draftOf(start.value.in, input.value); editing.value = true; }
+    function edit() { cancel(); stop(); clearFault(); draft.value = draftOf(start.value.in, input.value); editing.value = true; }
     function keep() { clearFault(); editing.value = false; }
     function reset(held) {
-      stop(); clearFault(); drafts.clear();
+      cancel(); stop(); unrestored.value = null; clearFault(); drafts.clear();
       trace.value = null; answers.value = []; input.value = held; beat.value = -1; selected.value = null; editing.value = true;
       draft.value = draftOf(start.value.in, held);
     }
     function clear() { kept.clear(); notice.value = ''; reset(undefined); }
 
     async function load(held) {
-      controller.abort();
+      controller.abort(); cancel();
       controller = new AbortController();
       const {signal} = controller;
-      stop(); busy.value = false; failure.value = ''; changed.value = false; notice.value = '';
+      const before = start.value?.in;
+      stop(); failure.value = ''; changed.value = false; notice.value = '';
       outline.value = null; trace.value = null;
       try {
         const drawn = await props.reader.outline(flow, signal);
         if (signal.aborted) return;
         outline.value = drawn;
         props.reader.verdict(flow, signal).then(found => { if (!signal.aborted) verdict.value = found; }, () => {});
+        // The saved run stays until another takes its place, so nothing is lost by a reload in between.
+        if (held) {
+          const typed = held.draft ? typedSoFar(before, held.draft) : held.input;
+          reset(held.input);
+          draft.value = draftOf(start.value.in, typed);
+          return;
+        }
         const saved = kept.load();
-        if (held !== undefined || !saved) { kept.clear(); return reset(held); }
-        reset(saved.input);
-        if (saved.graph !== drawn.graph) { kept.clear(); notice.value = CHANGED + ' What you gave it is filled in.'; return; }
-        await run('input', saved.input, saved.answers, {step: saved.beat});
+        reset(saved?.input);
+        if (!saved) return;
+        if (saved.graph !== drawn.graph) { notice.value = CHANGED + ' What you gave it is filled in.'; return; }
+        await restore(saved);
       } catch (error) {
         if (!signal.aborted) failure.value = error.message;
       }
     }
-    // A run made on the old flow is started again on the new one, with the same input.
-    const again = () => load(editing.value ? input.value ?? null : input.value);
+    async function restore(saved) {
+      unrestored.value = saved;
+      await run('restore', saved.input, saved.answers, {step: saved.beat});
+    }
+    function abandon() { const {input: held} = unrestored.value; kept.clear(); reset(held); }
+    // A run made on the old flow is started again on the new one, with the same input or what was being typed.
+    const again = () => load({input: input.value, draft: editing.value ? draft.value : null});
 
     watch([trace, beat], () => {
       if (trace.value && beat.value >= 0) kept.save({graph: trace.value.graph, input: input.value, answers: answers.value, beat: beat.value});
@@ -200,16 +238,16 @@ export default {
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
       if (event.key === 'ArrowRight') goTo(beat.value + 1);
       else if (event.key === 'ArrowLeft') goTo(beat.value - 1);
-      else if (event.key === ' ' && !['BUTTON', 'A', 'SUMMARY'].includes(tag)) toggle();
+      else if (event.key === ' ' && !['BUTTON', 'A', 'SUMMARY'].includes(tag) && !event.target.closest('.step')) toggle();
       else return;
       event.preventDefault();
     }
     onMounted(() => { addEventListener('keydown', keys); load(); });
-    onBeforeUnmount(() => { stop(); controller.abort(); removeEventListener('keydown', keys); });
+    onBeforeUnmount(() => { stop(); cancel(); controller.abort(); removeEventListener('keydown', keys); });
 
     return { outline, trace, plan, verdict, failure, input, draft, beat, last, selected, editing, forward, playing, speed, busy, changed, notice, fault, CHANGED,
       root, sideRoot, start, drawing, pending, question, visits, visit, marks, outcome, form, askedSchema, said, brief,
-      goTo, toggle, select, ask, steady, begin, answer, takeBack, offer, fill, edit, keep, clear, again, load };
+      goTo, toggle, select, ask, steady, begin, answer, takeBack, offer, fill, edit, keep, clear, again, load, restore, abandon, unrestored, paused, PILLS };
   },
   template: `
     <div class="player">
@@ -223,20 +261,26 @@ export default {
       <p v-else-if="!outline" class="state" role="status">Reading the flow…</p>
       <div v-else class="player-work">
         <section ref="sideRoot" class="player-side" aria-label="What you tell the flow">
-          <form v-if="editing" class="card" novalidate @mousedown="steady" @submit.prevent="begin">
+          <div v-if="unrestored" class="card">
+            <p v-if="busy" role="status">Bringing back your last run…</p>
+            <div v-else role="alert"><p>Your last run couldn't be brought back.</p><p class="fault">{{ fault.message }}</p></div>
+            <div class="card-actions"><button type="button" class="primary" :disabled="busy" @click="restore(unrestored)">Try again</button><button type="button" class="link" @click="abandon">Start afresh</button></div>
+          </div>
+          <form v-else-if="editing" class="card" novalidate @mousedown="steady" @submit.prevent="begin"><fieldset :disabled="busy">
             <p class="eyebrow">You give</p><h2>What goes in</h2>
             <select v-if="start.examples.length" class="examples" aria-label="Fill in from an example" @change="fill"><option value="">Fill in from an example…</option><option v-for="(example,i) in start.examples" :key="i" :value="i">{{ i+1 }}: gives {{ brief(example.out,46) }}</option></select>
             <SchemaField v-if="draft" :schema="start.in" :draft="draft" label="Input" top></SchemaField>
             <div class="card-actions"><button class="primary" :disabled="busy">{{ busy ? 'Running…' : 'Run it' }}</button><button v-if="trace" type="button" class="link" @click="keep">Keep the run</button></div>
             <p v-if="fault.at==='input'" class="fault" role="alert">{{ fault.message }}</p>
-          </form>
+          </fieldset></form>
           <div v-else class="card">
             <div class="card-top"><p class="eyebrow">You gave</p><span><button type="button" class="link" @click="edit">Change it</button> <button type="button" class="link" @click="clear">Clear</button></span></div>
             <FlowValue :value="input" :schema="start.in"></FlowValue>
           </div>
-          <form v-if="question && form" class="card asking" novalidate @mousedown="steady" @submit.prevent="answer">
+          <form v-if="question && form" class="card asking" novalidate @mousedown="steady" @submit.prevent="answer"><fieldset :disabled="busy">
             <p class="eyebrow">{{ pending.length>1 ? 'The flow asks '+pending.length+' things, in any order' : 'The flow asks' }}</p>
-            <div v-if="pending.length>1" class="choices" role="group" aria-label="Questions"><button v-for="(one,i) in pending" :key="i" type="button" :aria-pressed="one===question" @click="ask(i)">{{ one.interface || one.node }}<small v-if="one.visits[0].includes('#')"> {{ brief(one.in,18) }}</small></button></div>
+            <select v-if="pending.length>PILLS" class="pick" aria-label="Question" :value="pending.indexOf(question)" @change="ask(Number($event.target.value))"><option v-for="(one,i) in pending" :key="i" :value="i">{{ one.interface || one.node }}: {{ brief(one.in,40) }}</option></select>
+            <div v-else-if="pending.length>1" class="choices" role="group" aria-label="Questions"><button v-for="(one,i) in pending" :key="i" type="button" :aria-pressed="one===question" @click="ask(i)">{{ one.interface || one.node }}<small v-if="one.visits[0].includes('#')"> {{ brief(one.in,18) }}</small></button></div>
             <h2>{{ question.interface ? 'What does '+question.interface+' give?' : 'What does '+question.node+' say?' }}</h2>
             <div class="nested"><FlowValue :value="question.in" :schema="askedSchema"></FlowValue></div>
             <p v-if="question.for" class="faint">{{ question.for.join(', ') }} has an answer that can't be judged without this.</p>
@@ -245,7 +289,7 @@ export default {
             <SchemaField :schema="form.schema" :draft="form.draft" label="Answer" top></SchemaField>
             <div class="card-actions"><button class="primary" :disabled="busy">{{ busy ? 'Running…' : 'Answer' }}</button></div>
             <p v-if="fault.at==='answer'" class="fault" role="alert">{{ fault.message }}<template v-if="fault.refused && said.length"> If an earlier answer is what's wrong, take that one back.</template></p>
-          </form>
+          </fieldset></form>
           <div v-if="said.length && !editing" class="card">
             <p class="eyebrow">You answered</p>
             <ul class="said"><li v-for="(one,i) in said" :key="i"><b>{{ one.name }}</b><button type="button" class="link" :disabled="busy" @click="takeBack(one.answer)">Take back<span class="sr"> the answer for {{ one.name }}</span></button>
@@ -255,7 +299,7 @@ export default {
         </section>
         <section ref="root" tabindex="-1" class="player-main" aria-label="What the flow does">
           <FlowStage :drawing="drawing" :beat="beat" :forward="forward" :selected="selected" :name="name" @select="select">
-            <p class="outcome" :class="{waiting:pending.length, quietly:!outcome}" role="status">{{ outcome }}</p>
+            <p class="outcome" :class="{waiting:paused, quietly:!outcome}" role="status">{{ outcome }}</p>
           </FlowStage>
           <div class="transport">
             <button type="button" aria-label="First step" title="First step" :disabled="!plan || beat<=0" @click="goTo(0)"><i aria-hidden="true" class="ph ph-skip-back"></i></button>

@@ -31,7 +31,7 @@ export default {
     const count = computed(() => Array.isArray(props.value) ? props.value.length : names.value.length);
     const word = computed(() => typeof props.value === 'string' && props.value.trim() === '' ? JSON.stringify(props.value) :
       typeof props.value === 'boolean' ? (props.value ? 'yes' : 'no') : text(props.value));
-    const within = name => schema.value?.properties?.[name] ?? schema.value?.additionalProperties ?? null;
+    const within = name => (schema.value?.properties && Object.hasOwn(schema.value.properties, name) ? schema.value.properties[name] : schema.value?.additionalProperties) ?? null;
     return { all, schema, tagged, carried, names, rows, count, word, within, single, array: computed(() => Array.isArray(props.value)) };
   },
   template: `
