@@ -57,9 +57,10 @@ Open a `Flow` in its namespace's **Resources** and choose **Play this flow**. Th
 ### Asking a service
 
 - A question goes out only when you press **Ask it** or **Send again**. Running, stepping and reloading send nothing. The service may act on it.
-- The server checks the reply as it checks a typed answer. When the service fails, or its reply doesn't fit, the question stays open and the reason shows.
-- A `Producer` with the label `flow.chthonios.org/reply: later` replies later. The reader looks for a `FlowAnswer` with the call's name every two seconds, also after a reload. An answer you type wins over a reply that comes after it.
+- The server checks the reply as it checks a typed answer. When the service fails, or its reply doesn't fit, the question stays open and the reason shows. A service that failed may still have acted.
+- A `Producer` with the label `flow.chthonios.org/reply: later` replies later. The reader looks for a `FlowAnswer` with the call's name every two seconds, also after a reload. An answer you type, or have begun to type, isn't replaced by a reply: **Use its reply** takes it when you want it.
 - A call is kept in the browser before it is sent. If the page closes while a service is answering, the call shows as **reply unknown**, and only you can send it again.
+- Play a flow in one tab at a time. Two tabs keep one run between them, and the last to change it wins.
 - The service you choose for a node is kept in the browser. The flow doesn't change.
 
 A `Producer` gets what the node was given as its body, and the headers `x-chth-flow-call`, `x-chth-flow-namespace`, `x-chth-flow-flow` and `x-chth-flow-node`. The flow server's repository has [example Producers, Routes and a service](https://github.com/craigparra/chthonios-context-flow-server/tree/main/deploy/calls).

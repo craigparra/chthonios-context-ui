@@ -315,6 +315,17 @@ test('the client posts only request and send to a Producer, and gives the reply 
     await assert.rejects(client.call('/namespaces/n/Producer/p/request', {}), { status: 504, message: 'The endpoint returned HTTP 504.' });
 });
 
+test('a slow call is not taken for a server that wakes', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const answer = Promise.withResolvers(), { client } = fixture(t, () => answer.promise), said = [];
+    client.onWaiting = waiting => said.push(waiting);
+    const read = client.call('/namespaces/n/Producer/p/request', {});
+    t.mock.timers.tick(9000);
+    answer.resolve(new Response('1'));
+    await read;
+    assert.deepEqual(said, []);
+});
+
 test('a flow request is sent again with its body after sign-in', async t => {
     const bodies = [];
     const { client, auth } = fixture(t, async request => {

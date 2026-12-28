@@ -1,12 +1,12 @@
-import { computed, onBeforeUnmount, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { callFor, dropped, message, newCall, reloaded, replied, unsettled } from '../flow/calls.js';
 
 const LOOK = 2000;
 
-// The calls of one player. keep saves the run, and is called before anything is sent.
+// The calls of one player. keep saves the run, says whether it could, and is called before anything is sent.
 export function useCalls(reader, namespace, keep) {
-  const calls = shallowRef([]), producers = shallowRef([]);
-  let controller = new AbortController(), timer = null, looking = false;
+  const calls = shallowRef([]), producers = shallowRef([]), unkept = ref(false);
+  let controller = new AbortController(), timer = null, looking = false, gone = false;
 
   const waiting = computed(() => calls.value.filter(call => call.state === 'waiting'));
   const held = id => calls.value.find(call => call.id === id);
@@ -20,7 +20,7 @@ export function useCalls(reader, namespace, keep) {
   async function send(pending, producer) {
     const {signal} = controller, call = newCall(pending, producer);
     calls.value = [...dropped(calls.value, pending), call];
-    keep();
+    unkept.value = !keep();
     try {
       const text = await reader.ask(namespace, producer, message(call, namespace), signal);
       if (signal.aborted) return;
@@ -40,14 +40,14 @@ export function useCalls(reader, namespace, keep) {
       try {
         const found = await reader.reply(namespace, call.id, signal);
         if (signal.aborted) return;
-        if (found) settle(call.id, one => typeof found.reply === 'string' ? replied(one, found.reply) : {...one, state: 'failed', why: found.error || 'The reply was empty.'});
+        if (found) settle(call.id, ({doubt, ...one}) => typeof found.reply === 'string' ? replied(one, found.reply) : {...one, state: 'failed', why: found.error || 'The reply was empty.'});
         else if (held(call.id)?.why) settle(call.id, ({why, ...one}) => one);
       } catch (error) {
         if (!signal.aborted && held(call.id)?.why !== error.message) settle(call.id, one => ({...one, why: error.message}));
       }
     }));
     looking = false;
-    watchFor();
+    if (!gone) watchFor();
   }
   function watchFor() {
     clearTimeout(timer);
@@ -70,6 +70,6 @@ export function useCalls(reader, namespace, keep) {
     const found = await reader.producers(namespace, signal).catch(() => []);
     if (!signal.aborted) producers.value = found;
   }
-  onBeforeUnmount(() => { clearTimeout(timer); controller.abort(); });
-  return { calls, producers, send, forget, settle, overtake, restore, findProducers };
+  onBeforeUnmount(() => { gone = true; clearTimeout(timer); controller.abort(); });
+  return { calls, producers, unkept, send, forget, settle, overtake, restore, findProducers };
 }

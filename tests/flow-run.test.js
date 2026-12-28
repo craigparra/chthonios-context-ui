@@ -74,6 +74,13 @@ test('a call and the answer it gave are saved with the run', () => {
   }
 });
 
+test('a run that could not be saved says so', () => {
+  const run = {graph:'g',input:1,answers:[],beat:0}, ref = {namespace:'n',name:'f'};
+  assert.equal(store({setItem:() => {}}, 'b', ref).save(run), true);
+  assert.equal(store({setItem:() => { throw new Error('full'); }}, 'b', ref).save(run), false);
+  assert.equal(store(undefined, 'b', ref).save(run), false);
+});
+
 test('a storage that fails or holds rubbish is an empty one', () => {
   const broken = () => { throw new Error('denied'); };
   const none = store({getItem:broken,setItem:broken,removeItem:broken}, 'b', {namespace:'n',name:'f'});

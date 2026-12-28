@@ -42,7 +42,7 @@ test('a failure that may have reached the service is not called a failure', () =
   assert.deepEqual([unsettled(now, {status: 500, message: 'answered 503'}).state, unsettled(now, {status: 500, message: 'answered 503'}).why], ['failed', 'answered 503']);
   for (const status of [0, 502, 504]) {
     assert.equal(unsettled(now, {status, message: 'lost'}).state, 'unknown');
-    assert.equal(unsettled(queued, {status, message: 'lost'}).state, 'waiting');
+    assert.deepEqual([unsettled(queued, {status, message: 'lost'}).state, unsettled(queued, {status, message: 'lost'}).doubt], ['waiting', 'lost']);
   }
 });
 
@@ -58,6 +58,7 @@ test('a reply answers a question that is still open, and never one a person has 
   assert.equal(ready([call], [other]), undefined);
   assert.equal(ready([{...call, auto: false}], [claim]), undefined);
   assert.equal(ready([newCall(claim, judge)], [claim]), undefined);
+  assert.equal(ready([call], [claim], one => one === claim), undefined);
 });
 
 test('each state is said in words', () => {
@@ -66,6 +67,7 @@ test('each state is said in words', () => {
   assert.equal(said({...call, later: true}), 'Asking judge-now…');
   assert.equal(said({...call, state: 'waiting'}), 'Sent to judge-now. The reply comes later.');
   assert.equal(said({...call, state: 'waiting', why: 'Access denied (403).'}), "Sent to judge-now, but its reply can't be looked for: Access denied (403).");
+  assert.equal(said({...call, state: 'waiting', doubt: 'Could not reach it.'}), "It isn't known whether later-one got this: Could not reach it. Its reply is looked for.".replace('later-one', 'judge-now'));
   assert.equal(said({...call, state: 'unknown'}), 'Sent to judge-now, reply unknown. It may have acted.');
   assert.equal(said({...call, state: 'failed', why: 'down'}), 'judge-now gave no answer: down');
   assert.equal(said({...call, state: 'replied'}), 'judge-now has replied.');

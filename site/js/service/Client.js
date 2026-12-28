@@ -190,7 +190,9 @@ export class Client {
     onWaiting = null;
     slow = 0;
 
-    async answer(url, options) {
+    async answer(url, options, patient) {
+        // A call takes as long as the service behind it, which says nothing about the server.
+        if (patient) return fetch(url, options);
         let waiting = false;
         const timer = setTimeout(() => {
             waiting = true;
@@ -267,7 +269,7 @@ export class Client {
             if (credential) headers.set('Authorization', credential.header);
             let response;
             try {
-                response = await this.answer(url, options);
+                response = await this.answer(url, options, mode === 'call');
             } catch (error) {
                 signal.throwIfAborted();
                 throw httpError(0, 'Could not reach the configured endpoint. ' + error.message);

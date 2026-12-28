@@ -26,7 +26,7 @@ export const callFor = (calls, pending) => calls.find(call => question(call, pen
 export const dropped = (calls, pending) => calls.filter(call => !question(call, pending));
 
 export function replied(call, body) {
-  const {why, ...rest} = call;
+  const {why, doubt, ...rest} = call;
   if (!body.trim()) return {...rest, state: 'failed', why: 'The reply was empty.'};
   try { return {...rest, state: 'replied', out: parse(body)}; }
   catch { return {...rest, state: 'failed', why: 'The reply is not JSON: ' + oneLine(body)}; }
@@ -35,18 +35,21 @@ export function replied(call, body) {
 // A call that couldn't be finished. Without an answer from the server itself, the service may still have acted.
 export function unsettled(call, error) {
   if (![0, 502, 504].includes(error.status)) return {...call, state: 'failed', why: error.message};
-  return {...call, state: call.later ? 'waiting' : 'unknown'};
+  return call.later ? {...call, state: 'waiting', doubt: error.message} : {...call, state: 'unknown'};
 }
 
 export const reloaded = calls => calls.map(call => call.state === 'sent' ? {...call, state: call.later ? 'waiting' : 'unknown'} : call);
 
-// The first call whose reply can answer an open question by itself.
-export const ready = (calls, pending) => calls.find(call => call.state === 'replied' && call.auto && pending.some(one => question(call, one)));
+// The first call whose reply can answer an open question by itself. taken says that a person is answering one.
+export const ready = (calls, pending, taken = () => false) =>
+  calls.find(call => call.state === 'replied' && call.auto && pending.some(one => question(call, one) && !taken(one)));
 
-export function said({producer, state, why}) {
+export function said({producer, state, why, doubt}) {
   switch (state) {
     case 'sent': return `Asking ${producer}…`;
-    case 'waiting': return why ? `Sent to ${producer}, but its reply can't be looked for: ${why}` : `Sent to ${producer}. The reply comes later.`;
+    case 'waiting':
+      if (doubt) return `It isn't known whether ${producer} got this: ${doubt} Its reply is looked for.`;
+      return why ? `Sent to ${producer}, but its reply can't be looked for: ${why}` : `Sent to ${producer}. The reply comes later.`;
     case 'unknown': return `Sent to ${producer}, reply unknown. It may have acted.`;
     case 'failed': return `${producer} gave no answer: ${why}`;
     default: return why ? `${producer} has replied, but the run couldn't take it: ${why}` : `${producer} has replied.`;

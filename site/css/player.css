@@ -48,3 +48,4 @@
 .service{margin-bottom:10px}.service-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}.service select{min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:5px;padding:.38em .55em;font:inherit;font-size:14px}.service .faint{margin:4px 0 0}
 .call-state{margin-top:7px!important;border-left:3px solid var(--teal);padding:3px 0 3px 9px;font-size:14px;overflow-wrap:anywhere}.call-state.wrong{border-color:var(--accent)}.call-state.going:before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--teal);margin-right:7px;animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{50%{opacity:.2}}.said code{font:11.5px var(--mono);overflow-wrap:anywhere}
 .said small.line{grid-column:1/-1;text-align:left;overflow-wrap:anywhere}
+.service button[aria-disabled=true]{opacity:.45;cursor:default}

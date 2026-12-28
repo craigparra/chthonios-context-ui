@@ -46,7 +46,8 @@ export function store(storage, base, ref) {
   const attempt = action => { try { return action(); } catch { return null; } };
   return {
     load: () => attempt(() => { const run = parse(storage.getItem(key)); return whole(run) ? run : null; }),
-    save: ({graph, input, answers, beat, calls}) => { attempt(() => storage.setItem(key, stringify({graph, input, answers, beat, calls}))); },
+    // Whether it was kept.
+    save: ({graph, input, answers, beat, calls}) => Boolean(attempt(() => { storage.setItem(key, stringify({graph, input, answers, beat, calls})); return true; })),
     clear: () => { attempt(() => storage.removeItem(key)); },
   };
 }

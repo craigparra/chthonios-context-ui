@@ -126,6 +126,67 @@ test('a later error is shown, and the question stays open', async ({page}) => {
   expect(seen.asked).toHaveLength(1);
 });
 
+test('a later call that may not have left says so, and is looked for', async ({page}) => {
+  const seen = await open(page, {onAsk: async route => { await route.abort(); return true; }});
+  await pick(page, 'later'); await asks(page);
+  await expect(state(page)).toContainText("It isn't known whether later got this: Could not reach");
+  await expect.poll(() => seen.looked).toBeGreaterThan(0);
+  await expect(state(page)).toContainText("It isn't known whether later got this");
+});
+
+test('a half-typed answer to the question that was asked is kept when the reply comes', async ({page}) => {
+  const seen = await open(page);
+  await pick(page, 'later'); await asks(page);
+  await expect(state(page)).toContainText('The reply comes later');
+  await you(page).getByRole('button', {name: 'Failed', exact: true}).click();
+  const field = you(page).getByLabel('reason', {exact: true});
+  await field.pressSequentially('I had ');
+  seen.stored.set(seen.asked[0].id, {asked: 'check-corpus', reply: JSON.stringify(goodFor('check-corpus', {corpus: 'handbook'}))});
+  await expect(state(page)).toContainText('later has replied.');
+  await field.pressSequentially('enough');
+  await expect(field).toHaveValue('I had enough');
+  await expect(field).toBeFocused();
+  await you(page).getByRole('button', {name: 'Use its reply'}).click();
+  await expect(you(page)).toContainText('from later call-');
+});
+
+test('a call is kept when the flow has changed since', async ({page}) => {
+  const seen = await open(page, {onAsk: async () => true});
+  await pick(page, 'now'); await asks(page);
+  await expect(state(page)).toContainText('Asking now…');
+  await page.route('**/outline**', route => route.fulfill({json: {...outline, graph: 'other'}}));
+  await page.reload();
+  await expect(you(page)).toContainText('You asked');
+  await expect(you(page)).toContainText('Sent to now, reply unknown. It may have acted.');
+  expect(seen.asked).toHaveLength(1);
+});
+
+test('focus stays with a person who asks and forgets by keyboard', async ({page}) => {
+  await open(page, {onAsk: async route => { await route.fulfill({status: 500, json: {error: 'down'}}); return true; }});
+  await pick(page, 'now');
+  await you(page).getByRole('button', {name: 'Ask it'}).press('Enter');
+  await expect(state(page)).toContainText('gave no answer');
+  await expect(you(page).getByRole('button', {name: 'Send again'})).toBeFocused();
+  await you(page).getByRole('button', {name: 'Forget it'}).press('Enter');
+  await expect(you(page).getByRole('combobox', {name: /^Who can answer/})).toBeFocused();
+});
+
+test('one click sends one call, however often it is clicked while it is out', async ({page}) => {
+  const seen = await open(page, {onAsk: async () => true});
+  await pick(page, 'now');
+  await you(page).getByRole('button', {name: 'Ask it'}).dblclick();
+  await you(page).getByRole('button', {name: 'Asking…'}).click({force: true});
+  await page.waitForTimeout(300);
+  expect(seen.asked).toHaveLength(1);
+});
+
+test('a browser that keeps nothing says so before a call is lost', async ({page}) => {
+  await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new Error('full'); }; });
+  await open(page, {onAsk: async () => true});
+  await pick(page, 'now'); await asks(page);
+  await expect(you(page)).toContainText("This browser can't keep the call, so a reload loses it.");
+});
+
 // The two questions of the handbook, both open at once.
 async function both(page, options) {
   const seen = await open(page, options);
@@ -160,6 +221,37 @@ test('two replies that come together both count', async ({page}) => {
   for (const call of seen.asked.slice(1)) seen.stored.set(call.id, {asked: call.node, reply: JSON.stringify(goodFor(call.node, call.body))});
   await expect(you(page).getByText(/from later/)).toHaveCount(2, {timeout: 20000});
   expect(seen.errors).toEqual([]);
+});
+
+for (const [how, status] of [['refused', 400], ['not reached', 503]]) {
+  test(`two replies that are ${how} say why, and are not tried again and again`, async ({page}) => {
+    let bad = false, tried = 0;
+    const seen = await both(page, {onTrace: async route => { if (!bad) return false; tried++; await route.fulfill({status, json: {error: 'not that'}}); return true; }});
+    for (const name of [/check-claim/, /check-unit/]) { await choice(page, name).click(); await pick(page, 'later'); await asks(page); await expect(state(page)).toContainText('The reply comes later'); }
+    bad = true;
+    for (const call of seen.asked.slice(1)) seen.stored.set(call.id, {asked: call.node, reply: '1'});
+    const says = status === 400 ? 'its reply was refused. not that' : "the run couldn't take it";
+    await expect(state(page)).toContainText(says);
+    await expect(you(page).getByRole('list').filter({hasText: 'check-claim'})).toContainText(says);
+    await page.waitForTimeout(800);
+    expect(tried).toBe(2);
+  });
+}
+
+test("another question's reply leaves the message on a refused answer", async ({page}) => {
+  let refuse = true;
+  const seen = await both(page, {onTrace: async (route, body) => { if (!refuse || !JSON.stringify(body).includes('typed')) return false; await route.fulfill({status: 400, json: {error: 'not typed so'}}); return true; }});
+  await choice(page, /check-claim/).click(); await pick(page, 'later'); await asks(page);
+  await expect(state(page)).toContainText('The reply comes later');
+  await choice(page, /check-unit/).click();
+  await you(page).getByRole('button', {name: 'Failed', exact: true}).first().click();
+  await you(page).getByLabel('reason', {exact: true}).fill('typed');
+  await you(page).getByRole('button', {name: 'Answer', exact: true}).click();
+  await expect(you(page)).toContainText('not typed so');
+  const call = seen.asked.at(-1);
+  seen.stored.set(call.id, {asked: 'check-claim', reply: JSON.stringify(goodFor('check-claim', call.body))});
+  await expect(you(page)).toContainText('from later call-');
+  await expect(you(page)).toContainText('not typed so');
 });
 
 test('a typed answer wins over a later reply', async ({page}) => {

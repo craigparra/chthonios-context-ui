@@ -32,8 +32,9 @@ export default {
     const fault = ref({at: '', message: '', refused: false}), unrestored = shallowRef(null), root = ref(null), sideRoot = ref(null);
     const drafts = new Map();
     let controller = new AbortController(), request = null, timer;
-    const save = () => { if (trace.value && beat.value >= 0) kept.save({graph: trace.value.graph, input: input.value, answers: answers.value, beat: beat.value, calls: calls.value}); };
-    const { calls, producers, send, forget, settle, overtake, restore: restoreCalls, findProducers } = useCalls(props.reader, props.namespace, save);
+    // Whether the run is kept.
+    const save = () => Boolean(trace.value) && beat.value >= 0 && kept.save({graph: trace.value.graph, input: input.value, answers: answers.value, beat: beat.value, calls: calls.value});
+    const { calls, producers, unkept, send, forget, settle, overtake, restore: restoreCalls, findProducers } = useCalls(props.reader, props.namespace, save);
 
     const plan = computed(() => trace.value && schedule(trace.value));
     const last = computed(() => (plan.value?.total ?? 0) - 1);
@@ -76,9 +77,17 @@ export default {
       const one = question.value;
       if (!one) return null;
       const key = stringify([one.key, one.in]), schema = one.answer ?? {};
-      if (!drafts.has(key)) drafts.set(key, reactive({schema, draft: draftOf(schema, one.given), example: null}));
+      if (!drafts.has(key)) {
+        const draft = draftOf(schema, one.given);
+        drafts.set(key, reactive({schema, draft, example: null, blank: stringify(typedSoFar(schema, draft))}));
+      }
       return drafts.get(key);
     });
+    // A person has begun an answer to this question.
+    function begun(one) {
+      const held = drafts.get(stringify([one.key, one.in]));
+      return Boolean(held) && stringify(typedSoFar(held.schema, held.draft)) !== held.blank;
+    }
     const call = computed(() => question.value && callFor(calls.value, question.value) || null);
     // The Producer chosen for a node, now or before.
     const chosen = computed(() => question.value ? wires[question.value.key] ?? wired.get(question.value.key) ?? '' : '');
@@ -130,12 +139,14 @@ export default {
     const clearFault = () => { fault.value = {at: '', message: '', refused: false}; };
 
     // Traces a run and shows it. Nothing of the run on screen changes unless the server takes it.
-    // stay keeps the question on screen, when a reply to another one came while a person was at it.
-    async function run(at, nextInput, nextAnswers, {step, answered, stay} = {}) {
+    // stay keeps the question on screen, when a reply to another one came while a person was at it. failed takes the
+    // reason in place of the form.
+    async function run(at, nextInput, nextAnswers, {step, answered, stay, failed} = {}) {
       if (busy.value) return false;
       request = new AbortController();
       const {signal} = request;
-      busy.value = true; quiet.value = Boolean(stay); clearFault();
+      busy.value = true; quiet.value = Boolean(stay);
+      if (!failed) clearFault();
       try {
         const reply = await props.reader.trace(flow, nextInput, grouped(nextAnswers), signal);
         if (signal.aborted) return false;
@@ -165,7 +176,9 @@ export default {
         play();
         return true;
       } catch (error) {
-        if (!signal.aborted) fault.value = {at, message: error.message, refused: error.status === 400};
+        const {message} = error, refused = error.status === 400;
+        if (signal.aborted) return false;
+        if (failed) failed(message, refused); else fault.value = {at, message, refused};
         return false;
       } finally {
         if (!signal.aborted) busy.value = quiet.value = false;
@@ -205,21 +218,24 @@ export default {
       settle(reply.id, () => ({...clean, auto: false}));
       const stay = shown && shown !== one ? shown : null;
       const next = withAnswer(answers.value, one, reply.out, 'call', {producer: reply.producer, call: reply.id}), focus = document.activeElement;
-      const taken = await run('call', input.value, next, {answered: stringify([one.key, one.in]), stay});
-      if (taken) {
+      let told = false;
+      const failed = (message, refused) => {
+        told = true;
+        settle(reply.id, () => refused ? {...clean, state: 'failed', why: 'its reply was refused. ' + message} : {...clean, auto: false, why: message});
+      };
+      if (await run('call', input.value, next, {answered: stringify([one.key, one.in]), stay, failed})) {
+        if (!stay) clearFault();
         calls.value = calls.value.filter(other => other.id !== reply.id);
         save();
         if (!stay && focus && !focus.isConnected) root.value?.focus();
         return;
       }
-      if (fault.value.at !== 'call') { settle(reply.id, () => reply); return; }
-      const {message, refused} = fault.value;
-      clearFault();
-      settle(reply.id, () => refused ? {...clean, state: 'failed', why: 'its reply was refused. ' + message} : {...clean, auto: false, why: message});
+      // The run was dropped or never began, so the reply still waits for its turn.
+      if (!told) settle(reply.id, () => reply);
     }
     // Replies are taken one at a time, and only while a person is where the flow waits.
     const next = computed(() => !busy.value && !playing.value && !editing.value && !changed.value && !unrestored.value && plan.value && beat.value === last.value ?
-      ready(calls.value, pending.value) : undefined);
+      ready(calls.value, pending.value, begun) : undefined);
     watch(next, reply => { if (reply) take(reply); });
 
     const takeBack = gone => run('answers', input.value, answers.value.filter(one => one !== gone));
@@ -253,6 +269,7 @@ export default {
         props.reader.verdict(flow, signal).then(found => { if (!signal.aborted) verdict.value = found; }, () => {});
         // The saved run stays until another takes its place, so nothing is lost by a reload in between.
         if (held) {
+          restoreCalls(held.calls);
           const typed = held.draft ? typedSoFar(before, held.draft) : held.input;
           reset(held.input);
           draft.value = draftOf(start.value.in, typed);
@@ -261,7 +278,8 @@ export default {
         const saved = kept.load();
         reset(saved?.input);
         if (!saved) return;
-        if (saved.graph !== drawn.graph) { notice.value = CHANGED + ' What you gave it is filled in.'; return; }
+        // A call may have acted, whatever has become of the flow.
+        if (saved.graph !== drawn.graph) { restoreCalls(saved.calls); notice.value = CHANGED + ' What you gave it is filled in.'; return; }
         await restore(saved);
       } catch (error) {
         if (!signal.aborted) failure.value = error.message;
@@ -273,7 +291,7 @@ export default {
     }
     function abandon() { const {input: held} = unrestored.value; kept.clear(); reset(held); }
     // A run made on the old flow is started again on the new one, with the same input or what was being typed.
-    const again = () => load({input: input.value, draft: editing.value ? draft.value : null});
+    const again = () => load({input: input.value, draft: editing.value ? draft.value : null, calls: calls.value});
 
     watch([trace, beat], save);
     function keys(event) {
@@ -292,7 +310,7 @@ export default {
     return { outline, trace, plan, verdict, failure, input, draft, beat, last, selected, editing, forward, playing, speed, busy, changed, notice, fault, CHANGED,
       root, sideRoot, start, drawing, pending, question, visits, visit, marks, outcome, form, askedSchema, said, brief,
       goTo, toggle, select, ask, steady, begin, answer, takeBack, offer, fill, edit, keep, clear, again, load, restore, abandon, unrestored, paused, PILLS,
-      calls, producers, call, chosen, wire, send, forget, take, elsewhere, calling, quiet };
+      calls, producers, unkept, call, chosen, wire, send, forget, take, elsewhere, calling, quiet };
   },
   template: `
     <div class="player">
@@ -331,15 +349,15 @@ export default {
             <p v-if="question.for" class="faint">{{ question.for.join(', ') }} has an answer that can't be judged without this.</p>
             <p v-if="question.given!==undefined" class="faint">You answered this. It waits for a call.</p>
             <button v-for="(example,i) in question.examples || []" :key="i" type="button" class="example" @click="offer(example)">Fill in the example: <b>{{ brief(example) }}</b></button>
-            <FlowCall v-if="producers.length || call" :producers="producers" :chosen="chosen" :call="call" :busy="busy" :name="question.interface || question.node" @choose="wire" @send="send(question, $event)" @use="take(call)" @drop="forget(call)"></FlowCall>
+            <FlowCall v-if="producers.length || call" :producers="producers" :chosen="chosen" :call="call" :busy="busy" :unkept="unkept" :name="question.interface || question.node" @choose="wire" @send="send(question, $event)" @use="take(call)" @drop="forget(call)"></FlowCall>
             <SchemaField :schema="form.schema" :draft="form.draft" label="Answer" top></SchemaField>
             <div class="card-actions"><button class="primary" :disabled="busy">{{ busy ? 'Running…' : 'Answer' }}</button></div>
             <p v-if="fault.at==='answer'" class="fault" role="alert">{{ fault.message }}<template v-if="fault.refused && said.length"> If an earlier answer is what's wrong, take that one back.</template></p>
           </fieldset></form>
-          <div v-if="elsewhere.length && !editing" class="card">
+          <div v-if="elsewhere.length && !unrestored" class="card">
             <p class="eyebrow">You asked</p>
-            <ul class="said"><li v-for="one in elsewhere" :key="one.call.id"><b>{{ one.name }}</b><button type="button" class="link" @click="forget(one.call)">Forget it<span class="sr">: the call for {{ one.name }}</span></button>
-              <span>{{ one.text }}</span><small class="line">{{ one.says }}</small><small v-if="!one.open" class="gone">not asked in this run</small></li></ul>
+            <ul class="said" aria-live="polite"><li v-for="one in elsewhere" :key="one.call.id"><b>{{ one.name }}</b><button type="button" class="link" @click="forget(one.call)">Forget it<span class="sr">: the call for {{ one.name }}</span></button>
+              <span>{{ one.text }}</span><small class="line">{{ one.says }}</small><small v-if="trace && !one.open" class="gone">not asked in this run</small></li></ul>
           </div>
           <div v-if="said.length && !editing" class="card">
             <p class="eyebrow">You answered</p>
